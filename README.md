@@ -38,12 +38,23 @@ Xong việc khoảng 6 giây màn hình tự đóng về tối để tránh lưu
 - App phải gửi mật khẩu ghép nối `DEVICE_SECRET` (anh tự đặt, giống nhau ở Vercel và trong app)
   mới xin được token — người lạ biết địa chỉ cũng không dùng chùa hạn mức được.
 
+## Giọng Live
+
+- `GEMINI_LIVE_LANGUAGE` (không bắt buộc, mặc định `vi-VN`) là mã BCP-47 gửi trong
+  `speechConfig.languageCode`. Trên `gemini-4-live` / `gemini-3.8-live`, thiếu mã này thì
+  giọng dựng sẵn bị accent en-US và đè hướng dẫn giọng trong prompt. Model `gemini-2.5` và
+  `gemini-2.0` tự nhận ngôn ngữ và không nhận `languageCode`, nên khi `GEMINI_LIVE_MODEL`
+  thuộc hai dòng đó server bỏ trường này.
+- `GEMINI_LIVE_MODEL` mặc định `gemini-4-live`. `GEMINI_LIVE_VOICE` mặc định `Callirrhoe`
+  khi app không gửi giọng trong 10 giọng nữ.
+
 ## Việc anh cần làm
 
 1. Tạo khóa Gemini riêng: vào Google AI Studio → Get API key → Create API key.
 2. Đưa thư mục `vercel/` lên Vercel thành project (ví dụ tên `ly-ly-voice`), rồi trong
    Settings → Environment Variables đặt `GEMINI_API_KEY` (khóa vừa tạo) và `DEVICE_SECRET`
    (mật khẩu ghép nối anh tự nghĩ), áp dụng cho Production, rồi Redeploy.
+   Tuỳ chọn: `GEMINI_LIVE_LANGUAGE` (mặc định `vi-VN`) để giọng nói đúng accent tiếng Việt.
 3. Cài `LyLyVoice-1.5.apk` lên M21 (cho phép cài từ nguồn này nếu máy hỏi).
 4. Mở app: nhập địa chỉ Vercel + mật khẩu ghép nối → Lưu cấu hình.
 5. Bấm lần lượt 3 nút cấp quyền: micro; không tối ưu pin; báo thức chính xác.
