@@ -24,6 +24,8 @@ public class Db extends SQLiteOpenHelper {
         public long triggerAt;
         public boolean repeatDaily;
         public boolean enabled;
+        /** Khác null khi lịch được đồng bộ từ Vercel. Lịch giọng nói để trống. */
+        public String externalId;
     }
 
     private static Db instance;
@@ -166,6 +168,8 @@ public class Db extends SQLiteOpenHelper {
             r.triggerAt = c.getLong(c.getColumnIndexOrThrow("trigger_at"));
             r.repeatDaily = c.getInt(c.getColumnIndexOrThrow("repeat_daily")) == 1;
             r.enabled = c.getInt(c.getColumnIndexOrThrow("enabled")) == 1;
+            int extIdx = c.getColumnIndex("external_id");
+            if (extIdx >= 0 && !c.isNull(extIdx)) r.externalId = c.getString(extIdx);
             out.add(r);
         }
         c.close();

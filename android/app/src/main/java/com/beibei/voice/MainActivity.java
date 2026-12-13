@@ -257,7 +257,14 @@ public class MainActivity extends Activity {
     }
 
     private void requestMic() {
-        requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1);
+        if (Build.VERSION.SDK_INT >= 33) {
+            requestPermissions(new String[]{
+                    Manifest.permission.RECORD_AUDIO,
+                    Manifest.permission.POST_NOTIFICATIONS
+            }, 1);
+        } else {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1);
+        }
     }
 
     private void requestBattery() {

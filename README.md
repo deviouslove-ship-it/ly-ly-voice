@@ -61,7 +61,8 @@ Xong việc khoảng 6 giây màn hình tự đóng về tối để tránh lưu
   và việc Samsung có giết dịch vụ nền sau nhiều giờ hay không — cần anh cài thử và báo lại.
 - Gói miễn phí AI Studio có trần token/phút và Google có thể dùng nội dung để cải tiến
   sản phẩm: không nói chuyện nhạy cảm/nội bộ qua máy này.
-- Phiên trò chuyện tự đóng sau khoảng 75 giây im lặng để tiết kiệm hạn mức; gọi tên lại là nối mới.
+- Phiên trò chuyện tự đóng sau 3 phút im lặng để tiết kiệm hạn mức; gọi tên lại là nối mới.
+  Mất mạng giữa phiên thì app nối lại tối đa hai lần.
 
 ## Lịch nhắc quản lý tập trung trên Vercel (12/12/2026)
 
