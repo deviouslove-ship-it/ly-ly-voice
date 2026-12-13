@@ -956,7 +956,8 @@ public class VoiceService extends Service {
             prefs.edit().putLong("snooze_until_" + id, at).apply();
             Alarms.scheduleAt(this, id, at, true);
             resumeLiveAfterReminder = false;
-            finishReminder();
+            // Đừng đọc nhắc đang xếp hàng trước cuộc nói chuyện anh vừa gọi.
+            finishReminder(false);
         }
         if (state == State.WAKE) startSession();
     }
@@ -1106,6 +1107,10 @@ public class VoiceService extends Service {
 
     private void failAndMaybeReconnect(int gen, WebSocket socket, boolean failed) {
         if (gen != sessionGen) return;
+        // Socket đã mở mà setup chưa xong: handle tiếp nối bị từ chối hoặc hết hạn.
+        // Lượt nối lại phải là phiên mới, không gửi lại đúng handle đó.
+        boolean resumeNotAccepted = socket != null && !setupComplete
+                && resumeHandle != null && !resumeHandle.isEmpty();
         setupComplete = false;
         if (socket != null && ws == socket) ws = null;
         if (socket != null) {
@@ -1125,6 +1130,7 @@ public class VoiceService extends Service {
             }
         }
         if (retry) {
+            if (resumeNotAccepted) resumeHandle = null;
             reconnectAttempts++;
             state = State.WAKE;
             setStatus("Mất mạng, em nối lại…");
@@ -1143,6 +1149,7 @@ public class VoiceService extends Service {
         releaseWakeLock();
         restoreAudioRoute();
         abandonAudioFocus();
+        if (state == State.WAKE) drainQueuedReminder();
     }
 
     private void connectLive(String token, JSONObject setup, int gen) {
@@ -1476,6 +1483,7 @@ public class VoiceService extends Service {
             setStatus(status);
         }
         resetRecognizers = true;
+        if (state == State.WAKE) drainQueuedReminder();
     }
 
     private void cleanupSession() {
@@ -1918,6 +1926,11 @@ public class VoiceService extends Service {
     }
 
     private void finishReminder() {
+        finishReminder(true);
+    }
+
+    /** @param drainQueue false khi anh vừa gọi tên để nói chuyện: nhắc xếp hàng chờ hết phiên. */
+    private void finishReminder(boolean drainQueue) {
         restoreAudioRoute();
         abandonAudioFocus();
         dismissFaceNotification();
@@ -1925,7 +1938,7 @@ public class VoiceService extends Service {
         resetRecognizers = true;
         currentReminder = null;
         currentLogId = -1;
-        if (!reminderQueue.isEmpty() && state != State.STOPPED) {
+        if (drainQueue && !reminderQueue.isEmpty() && state != State.STOPPED) {
             long next = reminderQueue.poll();
             state = State.WAKE;
             beginReminder(next);
@@ -1941,6 +1954,12 @@ public class VoiceService extends Service {
             sessionEndRequested = false;
             startSession();
         }
+    }
+
+    private void drainQueuedReminder() {
+        if (state != State.WAKE || reminderQueue.isEmpty()) return;
+        long next = reminderQueue.poll();
+        beginReminder(next);
     }
 
     /** Sau khi lượt nhắc kết thúc (xác nhận hoặc không phản hồi): hằng ngày thì dời sang mai, một lần thì tắt. */
