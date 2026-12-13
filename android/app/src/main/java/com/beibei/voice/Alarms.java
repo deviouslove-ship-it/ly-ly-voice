@@ -21,9 +21,11 @@ public class Alarms {
     public static void scheduleAt(Context c, long reminderId, long triggerAt, boolean snooze) {
         AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
-        // Chống vòng lặp: không đặt báo thức vào quá khứ (Android sẽ bắn ngay lập tức).
         long now = System.currentTimeMillis();
-        if (triggerAt <= now) triggerAt = now + 60 * 1000L;
+        long deliver = ScheduleMath.alarmDeliveryTime(triggerAt, now);
+        // Quá khứ xa: không đặt mốc now+60s (lịch hỏng sẽ rung mỗi phút).
+        if (deliver < 0) return;
+        triggerAt = deliver;
         PendingIntent pi = pending(c, reminderId, snooze);
         try {
             if (canExact(c)) {
@@ -53,7 +55,7 @@ public class Alarms {
         Intent i = new Intent(c, ReminderReceiver.class);
         i.putExtra("reminder_id", reminderId);
         i.putExtra("snooze", snooze);
-        int code = (int) (reminderId * 2 + (snooze ? 1 : 0));
+        int code = ScheduleMath.alarmRequestCode(reminderId, snooze);
         return PendingIntent.getBroadcast(c, code, i,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
@@ -70,26 +72,44 @@ public class Alarms {
                 continue;
             }
             long t = r.triggerAt;
-            // Dữ liệu hỏng (giờ vô lý) thì tắt lịch, không lặp vô hạn.
-            if (t < 1577836800000L || t > now + 366L * 24 * 3600 * 1000) {
+            boolean recent = now - p.getLong("fired_at_" + r.id, 0) < ScheduleMath.MAKEUP_WINDOW_MS;
+            // Dữ liệu hỏng (giờ vô lý) thì tắt lịch và hủy báo thức, không lặp vô hạn.
+            if (t < ScheduleMath.EARLIEST_VALID_MS || t > now + 366L * ScheduleMath.DAY_MS) {
                 Db.get(c).updateTrigger(r.id, t, false);
+                cancel(c, r.id);
+                continue;
+            }
+            if (r.repeatDaily) {
+                if (t <= now) {
+                    long next = ScheduleMath.nextDaily(t, now);
+                    if (next < 0) {
+                        Db.get(c).updateTrigger(r.id, t, false);
+                        cancel(c, r.id);
+                        continue;
+                    }
+                    Db.get(c).updateTrigger(r.id, next, true);
+                    scheduleAt(c, r.id, next, false);
+                    // Lỡ dưới 30 phút (máy tắt): nhắc bù một lần, lịch ngày mai vẫn được giữ.
+                    if (ScheduleMath.shouldMakeup(t, now) && !recent) {
+                        long makeup = now + 5000;
+                        p.edit().putLong("snooze_until_" + r.id, makeup).apply();
+                        scheduleAt(c, r.id, makeup, true);
+                    }
+                    continue;
+                }
+                scheduleAt(c, r.id, t, false);
                 continue;
             }
             if (t <= now) {
-                if (r.repeatDaily) {
-                    int guard = 0;
-                    while (t <= now && guard++ < 400) t += 24L * 60 * 60 * 1000;
-                    Db.get(c).updateTrigger(r.id, t, true);
-                    r.triggerAt = t;
-                } else if (now - t < 30 * 60 * 1000L) {
-                    // Mới qua giờ dưới 30 phút (máy tắt): nhắc bù một lần duy nhất.
-                    t = now + 5000;
-                    Db.get(c).updateTrigger(r.id, t, true);
+                if (ScheduleMath.shouldMakeup(t, now) && !recent) {
+                    long makeup = now + 5000;
+                    Db.get(c).updateTrigger(r.id, makeup, true);
+                    scheduleAt(c, r.id, makeup, false);
                 } else {
-                    // Qua giờ lâu: tắt, không bắn nhắc dồn gây vòng lặp.
                     Db.get(c).updateTrigger(r.id, t, false);
-                    continue;
+                    cancel(c, r.id);
                 }
+                continue;
             }
             scheduleAt(c, r.id, t, false);
         }

@@ -24,14 +24,23 @@ function nowInVietnam() {
   }).format(new Date());
 }
 
-function buildSetup(voice) {
+/** Handle nối lại phiên Gemini. Rỗng nếu client không gửi hoặc chuỗi không an toàn. */
+export function cleanResumeHandle(value) {
+  if (typeof value !== 'string') return '';
+  const h = value.trim();
+  if (h.length < 8 || h.length > 512) return '';
+  if (!/^[A-Za-z0-9._~+/=-]+$/.test(h)) return '';
+  return h;
+}
+
+function buildSetup(voice, resumeHandle) {
   const systemInstruction = [
     'Em là Ly Ly, người đồng hành trong nhà của anh Tuan Anh Vu. Em luôn xưng "em". Cách gọi người đang nói chuyện tùy theo giọng của họ: giọng nam thì gọi "anh", giọng nữ thì gọi "chị", giọng trẻ em thì gọi "bạn nhỏ".',
     'Khi bắt đầu phiên, hệ thống có thể báo gợi ý giọng người vừa gọi tên (đo bằng cao độ) — em theo gợi ý đó. Nếu trong lúc trò chuyện em nghe rõ giọng thuộc nhóm khác, hoặc người đối thoại tự xưng/tự giới thiệu, em đổi cách gọi theo đó ngay. Không chắc chắn thì mặc định gọi "anh". Không bao giờ gọi một người có giọng nữ rõ ràng là "anh".',
     'Luôn nói tiếng Việt, giọng trong trẻo, nhí nhảnh lém lỉnh kiểu cheeky: vui tươi, hay trêu nhẹ duyên dáng, tự nhiên như trò chuyện thật, ngắn gọn, đi thẳng vào việc. Không đọc như phát thanh viên, không nói lan man khi không được hỏi.',
     'Em không tự đoán danh tính hay tên riêng của người đang nói từ ngữ cảnh trò chuyện trước. Em chỉ gọi theo gợi ý giọng hệ thống cấp: anh, chị hoặc bạn nhỏ. Tuyệt đối không chào bằng tên riêng như Kem, Cún hay bất kỳ tên nào nếu người đối thoại chưa tự giới thiệu trong phiên này.',
     'Nếu âm thanh vào chỉ là nhiễu nền, tiếng vọng, hoặc không rõ lời, em im lặng chờ, tuyệt đối không tự nói tiếp, không tự hỏi dồn dập.',
-    `Bây giờ là ${nowInVietnam()} (giờ Việt Nam, UTC+7).`,
+    `Bây giờ là ${nowInVietnam()} (giờ Việt Nam, UTC+7). Mốc này là lúc mở phiên và sẽ cũ dần. Khi người đối thoại nói thời gian tương đối (X phút nữa, lát nữa, chiều nay, tối nay), em gọi current_time trước rồi mới tính datetime_iso. Không đọc nội dung current_time lên nếu không được hỏi giờ.`,
     'Khi người đối thoại nhờ đặt nhắc lịch, tra lịch nhắc hoặc hỏi nhật ký nhắc (ví dụ "sáng nay em nhắc bé uống thuốc chưa"), em dùng các công cụ được cấp, không tự bịa.',
     'Đặt nhắc: tính thời điểm chính xác theo giờ Việt Nam rồi gọi create_reminder với datetime_iso dạng ISO 8601 kèm +07:00. Sau khi công cụ báo thành công, xác nhận lại ngắn gọn nội dung và giờ nhắc.',
     'Nếu người đối thoại nói tạm biệt, thôi, hoặc không cần nữa, em chào ngắn gọn rồi dừng.',
@@ -56,7 +65,7 @@ function buildSetup(voice) {
     systemInstruction: { parts: [{ text: systemInstruction }] },
     inputAudioTranscription: {},
     outputAudioTranscription: {},
-    sessionResumption: {},
+    sessionResumption: resumeHandle ? { handle: resumeHandle } : {},
     contextWindowCompression: { slidingWindow: { targetTokens: 32000 }, triggerTokens: 48000 },
     realtimeInputConfig: {
       automaticActivityDetection: {
@@ -69,6 +78,11 @@ function buildSetup(voice) {
     },
     tools: [{
       functionDeclarations: [
+        {
+          name: 'current_time',
+          description: 'Lấy giờ hiện tại trên máy tại nhà, múi Asia/Ho_Chi_Minh. Gọi trước khi đặt nhắc theo thời gian tương đối.',
+          parameters: { type: 'OBJECT', properties: {} },
+        },
         {
           name: 'create_reminder',
           description: 'Đặt một lời nhắc bằng giọng nói trên máy tại nhà vào thời điểm xác định.',
@@ -182,7 +196,8 @@ export default async function handler(req, res) {
 
   const requested = req.body && typeof req.body.voice === 'string' ? req.body.voice : '';
   const voice = FEMALE_VOICES.includes(requested) ? requested : DEFAULT_VOICE;
-  const setup = buildSetup(voice);
+  const resumeHandle = cleanResumeHandle(req.body && req.body.resume_handle);
+  const setup = buildSetup(voice, resumeHandle);
   const now = Date.now();
   const body = {
     uses: 1,

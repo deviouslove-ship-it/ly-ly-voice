@@ -74,7 +74,7 @@ public class MainActivity extends Activity {
         scroll.addView(root);
 
         LinearLayout hero = card();
-        FaceView facePreview = new FaceView(this);
+        FaceView facePreview = new FaceView(this, FaceView.MODE_PREVIEW);
         hero.addView(facePreview, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(300)));
         TextView name = text("Ly Ly", 28, INK, true);
@@ -257,7 +257,14 @@ public class MainActivity extends Activity {
     }
 
     private void requestMic() {
-        requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1);
+        if (Build.VERSION.SDK_INT >= 33) {
+            requestPermissions(new String[]{
+                    Manifest.permission.RECORD_AUDIO,
+                    Manifest.permission.POST_NOTIFICATIONS
+            }, 1);
+        } else {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1);
+        }
     }
 
     private void requestBattery() {
