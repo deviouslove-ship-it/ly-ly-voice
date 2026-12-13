@@ -15,11 +15,41 @@ public class WakeMatchTest {
     }
 
     @Test
+    public void partialAcceptsGrammarFillersAndJoinedName() {
+        assertTrue(WakeMatch.accept("ly ly [unk]", true, Double.NaN));
+        assertTrue(WakeMatch.accept("[unk] li li [unk]", true, Double.NaN));
+        assertTrue(WakeMatch.accept("lyly", true, Double.NaN));
+        assertTrue(WakeMatch.accept("LiLi ơi", true, Double.NaN));
+        assertFalse(WakeMatch.accept("[unk]", true, Double.NaN));
+    }
+
+    @Test
     public void finalRejectsLowConfidenceAndSubstringWithoutScore() {
         assertFalse(WakeMatch.accept("ly ly", false, 0.2));
         assertTrue(WakeMatch.accept("ly ly ơi", false, 0.8));
         assertTrue(WakeMatch.accept("alo ly ly ơi nha", false, 0.91));
         assertFalse(WakeMatch.accept("alo ly ly ơi nha", false, Double.NaN));
         assertTrue(WakeMatch.accept("li li", false, Double.NaN));
+    }
+
+    @Test
+    public void finalAcceptsVoskLikelihoodThatIsNotAProbability() {
+        assertTrue(WakeMatch.accept("ly ly", false, 175.55));
+        assertTrue(WakeMatch.accept("lý lý", false, -12.4));
+        assertFalse(WakeMatch.accept("xin chào", false, 175.55));
+        assertFalse(WakeMatch.accept("xin chào", false, -12.4));
+    }
+
+    @Test
+    public void resultJsonSurvivesLocaleCommaAndUnk() {
+        assertTrue(WakeMatch.acceptResultJson(
+                "{\"alternatives\":[{\"confidence\":175,55,\"text\":\"ly ly\"}]}"));
+        assertTrue(WakeMatch.acceptResultJson(
+                "{\"alternatives\":[{\"confidence\":-8.2,\"text\":\"ly ly [unk]\"}]}"));
+        assertFalse(WakeMatch.acceptResultJson(
+                "{\"alternatives\":[{\"confidence\":0.2,\"text\":\"ly ly\"}]}"));
+        assertTrue(WakeMatch.acceptResultJson("{\"text\":\"li li\"}"));
+        assertTrue(WakeMatch.acceptResultJson(
+                "{\"alternatives\" : [{ \"confidence\" : 361,78, \"text\" : \"ly ly\" }]}"));
     }
 }

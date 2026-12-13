@@ -78,6 +78,8 @@ public class VoiceService extends Service {
     private static final long CONFIRM_WINDOW_MS = 25_000;
     private static final int MAX_REMIND_REPEATS = 3;
     private static final long CONNECT_TIMEOUT_MS = 20_000L;
+    /** Câu chào vừa ra loa: vọng micro chưa được tính là chen lời. */
+    private static final long BARGE_GUARD_MS = 800L;
     private static final String CHANNEL_ALERT = "beibei_alert";
     private static final int NOTIF_FACE = 1003;
     private static final ZoneId VN = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -149,6 +151,7 @@ public class VoiceService extends Service {
     private boolean savedSpeakerphone = false;
     private android.media.AudioFocusRequest audioFocus;
     private boolean vietnameseTts = false;
+    private int ttsGen = 0;
     private PowerManager.WakeLock screenLock;
 
     @Override public IBinder onBind(Intent i) { return null; }
@@ -522,7 +525,7 @@ public class VoiceService extends Service {
         audioThread.start();
     }
 
-    /** Mở AudioRecord 16 kHz. Trả false nếu không có nguồn đúng tần số. Bộ cũ được release. */
+    /** Mở AudioRecord đã xin 16 kHz. Trả false nếu không nguồn nào khởi tạo. Bộ cũ được release. */
     private boolean openRecorder() {
         int minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
@@ -539,12 +542,21 @@ public class VoiceService extends Service {
                 try {
                     candidate = new AudioRecord(source, SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
                             AudioFormat.ENCODING_PCM_16BIT, bufSize);
-                    int rate = candidate.getSampleRate();
-                    if (candidate.getState() == AudioRecord.STATE_INITIALIZED
-                            && (rate == SAMPLE_RATE || rate == 0)) {
-                        recorder = candidate;
-                        attachEffects(recorder.getAudioSessionId());
-                        return true;
+                    if (candidate.getState() != AudioRecord.STATE_INITIALIZED) {
+                        Log.w(TAG, "AudioRecord nguồn " + source + " không khởi tạo");
+                    } else {
+                        int rate = 0;
+                        try { rate = candidate.getSampleRate(); } catch (Exception ignored) { }
+                        if (CaptureChecks.reportedRateUsable(rate)) {
+                            if (rate != 0 && rate != SAMPLE_RATE) {
+                                Log.w(TAG, "HAL báo " + rate + " Hz nhưng vẫn dùng nguồn "
+                                        + source + " đã xin 16 kHz (Samsung hay báo sai)");
+                            }
+                            recorder = candidate;
+                            attachEffects(recorder.getAudioSessionId());
+                            return true;
+                        }
+                        Log.w(TAG, "Bỏ nguồn " + source + " vì tần số báo " + rate);
                     }
                 } catch (SecurityException e) {
                     denied = e;
@@ -712,7 +724,9 @@ public class VoiceService extends Service {
             }
             AudioRecord rec = recorder;
             if (rec == null) {
-                try { Thread.sleep(200); } catch (InterruptedException e) { break; }
+                try { Thread.sleep(400); } catch (InterruptedException e) { break; }
+                if (!audioRunning) break;
+                reopenRecorder();
                 continue;
             }
             int n;
@@ -817,37 +831,9 @@ public class VoiceService extends Service {
         }
     }
 
-    /** Kết quả cuối: đúng cụm gọi tên và, nếu Vosk có điểm, đủ tin cậy. */
+    /** Kết quả cuối: đúng cụm gọi tên. Điểm n-best của Vosk không phải xác suất 0..1. */
     private boolean wakeAccepted(String resultJson) {
-        try {
-            JSONObject o = new JSONObject(resultJson);
-            JSONArray alts = o.optJSONArray("alternatives");
-            if (alts != null && alts.length() > 0) {
-                for (int i = 0; i < alts.length(); i++) {
-                    JSONObject a = alts.getJSONObject(i);
-                    double conf = a.has("confidence") ? a.getDouble("confidence") : Double.NaN;
-                    if (WakeMatch.accept(a.optString("text", ""), false, conf)) return true;
-                }
-                return false;
-            }
-            double conf = Double.NaN;
-            JSONArray words = o.optJSONArray("result");
-            if (words != null) {
-                double min = 1;
-                boolean any = false;
-                for (int i = 0; i < words.length(); i++) {
-                    JSONObject w = words.getJSONObject(i);
-                    if (w.has("conf")) {
-                        any = true;
-                        min = Math.min(min, w.getDouble("conf"));
-                    }
-                }
-                if (any) conf = min;
-            }
-            return WakeMatch.accept(o.optString("text", ""), false, conf);
-        } catch (Exception e) {
-            return false;
-        }
+        return WakeMatch.acceptResultJson(resultJson);
     }
 
     private String extract(String json, String key) {
@@ -1184,11 +1170,11 @@ public class VoiceService extends Service {
             }
 
             @Override public void onMessage(WebSocket webSocket, String text) {
-                handleServerMessage(text, gen);
+                handleServerMessage(text, gen, webSocket);
             }
 
             @Override public void onMessage(WebSocket webSocket, ByteString bytes) {
-                handleServerMessage(bytes.utf8(), gen);
+                handleServerMessage(bytes.utf8(), gen, webSocket);
             }
 
             @Override public void onFailure(WebSocket webSocket, Throwable t, Response r) {
@@ -1214,7 +1200,7 @@ public class VoiceService extends Service {
         ws = opened;
     }
 
-    private void handleServerMessage(String text, int gen) {
+    private void handleServerMessage(String text, int gen, WebSocket socket) {
         if (gen != sessionGen) return;
         try {
             JSONObject msg = new JSONObject(text);
@@ -1262,7 +1248,9 @@ public class VoiceService extends Service {
                 }
                 JSONObject greet = new JSONObject();
                 greet.put("realtimeInput", new JSONObject().put("text", greetText));
-                if (ws != null) ws.send(greet.toString());
+                // Gửi trên socket vừa nhận setupComplete. Trường ws có thể chưa kịp gán.
+                WebSocket out = socket != null ? socket : ws;
+                if (out != null) out.send(greet.toString());
                 return;
             }
             if (msg.has("goAway")) {
@@ -1294,9 +1282,13 @@ public class VoiceService extends Service {
             if (sc == null) return;
             if (sc.optBoolean("interrupted", false)) {
                 // Giữ suppressModelAudio nếu người dùng đang chen lời.
-                playQueue.clear();
-                if (track != null) {
-                    try { track.pause(); track.flush(); track.play(); } catch (Exception ignored) { }
+                // Vọng loa trong cửa sổ chào không được xóa tiếng đang phát.
+                if (AudioGate.flushOnInterrupt(suppressModelAudio,
+                        System.currentTimeMillis(), bargeCooldownUntil)) {
+                    playQueue.clear();
+                    if (track != null) {
+                        try { track.pause(); track.flush(); track.play(); } catch (Exception ignored) { }
+                    }
                 }
             }
             JSONObject modelTurn = sc.optJSONObject("modelTurn");
@@ -1499,6 +1491,10 @@ public class VoiceService extends Service {
 
     private void startPlayback() {
         stopPlayback();
+        suppressModelAudio = false;
+        bargeFrames = 0;
+        bargeCooldownUntil = System.currentTimeMillis() + BARGE_GUARD_MS;
+        pinLoudspeaker();
         int bufSize = AudioTrack.getMinBufferSize(24000,
                 AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
         track = new AudioTrack.Builder()
@@ -1515,6 +1511,7 @@ public class VoiceService extends Service {
                 .setBufferSizeInBytes(Math.max(bufSize, 24000))
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build();
+        preferBuiltInSpeaker(track);
         track.play();
         playing = true;
         playThread = new Thread(() -> {
@@ -1533,7 +1530,9 @@ public class VoiceService extends Service {
                         mouthLevel = 0f;
                     }
                 } catch (Exception e) {
-                    break;
+                    if (!playing) break;
+                    Log.w(TAG, "playback", e);
+                    try { Thread.sleep(20); } catch (InterruptedException ie) { break; }
                 }
             }
         }, "beibei-play");
@@ -2047,10 +2046,14 @@ public class VoiceService extends Service {
             params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM,
                     alarm ? AudioManager.STREAM_ALARM : AudioManager.STREAM_MUSIC);
             params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f);
-            ttsSpeaking = true; ttsSpeakingPublic = true;
+            armTtsWatchdog(text);
             int r = tts.speak(text, TextToSpeech.QUEUE_FLUSH, params, utteranceId);
-            if (r == TextToSpeech.ERROR && attempt < 3) {
-                main.postDelayed(() -> speakRetry(text, utteranceId, attempt + 1), 1500);
+            if (r == TextToSpeech.ERROR) {
+                ttsSpeaking = false;
+                ttsSpeakingPublic = false;
+                if (attempt < 3) {
+                    main.postDelayed(() -> speakRetry(text, utteranceId, attempt + 1), 1500);
+                }
             }
         } else if (attempt < 15) {
             // TTS chưa khởi tạo xong (máy vừa thức dậy vì báo thức): chờ rồi đọc,
@@ -2127,6 +2130,52 @@ public class VoiceService extends Service {
         requestAudioFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT,
                 bluetoothSpeakerMode ? AudioAttributes.USAGE_MEDIA
                         : AudioAttributes.USAGE_VOICE_COMMUNICATION);
+        // Samsung kéo USAGE_VOICE_COMMUNICATION về loa tai sau khi xin audio focus.
+        pinLoudspeaker();
+    }
+
+    /** Loa ngoài, không phải loa tai. Gọi lại sau audio focus và trước khi phát. */
+    private void pinLoudspeaker() {
+        if (audioRouteOverridden || bluetoothSpeakerMode) return;
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        if (am == null) return;
+        try {
+            am.setMode(AudioManager.MODE_IN_COMMUNICATION);
+            am.setSpeakerphoneOn(true);
+        } catch (Exception e) {
+            Log.w(TAG, "loa ngoài", e);
+        }
+    }
+
+    private void preferBuiltInSpeaker(AudioTrack audioTrack) {
+        if (bluetoothSpeakerMode || audioTrack == null) return;
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        if (am == null) return;
+        try {
+            for (android.media.AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                if (d.getType() == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
+                    audioTrack.setPreferredDevice(d);
+                    break;
+                }
+            }
+        } catch (Exception ignored) { }
+    }
+
+    /**
+     * TTS Samsung đôi khi không gọi onDone. Cờ ttsSpeaking khi đó chặn Vosk mãi
+     * và gọi "Ly Ly" không bao giờ vào phiên.
+     */
+    private void armTtsWatchdog(String text) {
+        ttsSpeaking = true;
+        ttsSpeakingPublic = true;
+        final int gen = ++ttsGen;
+        long budget = Math.min(60_000L, 3000L + (long) text.length() * 120L);
+        main.postDelayed(() -> {
+            if (gen != ttsGen || !ttsSpeaking) return;
+            Log.w(TAG, "TTS không báo kết thúc, mở lại nghe gọi tên");
+            ttsSpeaking = false;
+            ttsSpeakingPublic = false;
+        }, budget);
     }
 
     private void abandonAudioFocus() {

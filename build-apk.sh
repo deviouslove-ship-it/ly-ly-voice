@@ -37,7 +37,7 @@ sed 's|<manifest |<manifest package="com.beibei.voice" |' "$APP/AndroidManifest.
   -A "$APP/assets" \
   --java "$WORK/gen" \
   --min-sdk-version 26 --target-sdk-version 31 \
-  --version-code 18 --version-name 2.4
+  --version-code 19 --version-name 2.4.1
 
 # 2) Biên dịch Java
 find "$APP/java" "$WORK/gen" -name '*.java' > "$WORK/sources.txt"
