@@ -13,7 +13,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 DEPS="$ROOT/downloads/deps"
 APP="$ROOT/android/app/src/main"
 WORK="$ROOT/build/manual"
-OUT="$ROOT/build/LyLyVoice-2.3.apk"
+OUT="$ROOT/build/LyLyVoice-2.4.apk"
 
 rm -rf "$WORK"
 mkdir -p "$WORK/gen" "$WORK/classes" "$WORK/dex" "$WORK/vosk" "$ROOT/build"
@@ -37,7 +37,7 @@ sed 's|<manifest |<manifest package="com.beibei.voice" |' "$APP/AndroidManifest.
   -A "$APP/assets" \
   --java "$WORK/gen" \
   --min-sdk-version 26 --target-sdk-version 31 \
-  --version-code 17 --version-name 2.3
+  --version-code 18 --version-name 2.4
 
 # 2) Biên dịch Java
 find "$APP/java" "$WORK/gen" -name '*.java' > "$WORK/sources.txt"
