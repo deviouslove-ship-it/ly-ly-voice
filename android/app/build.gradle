@@ -1,0 +1,36 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.beibei.voice'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.beibei.voice'
+        minSdk 26
+        targetSdk 31
+        versionCode 17
+        versionName '2.3'
+        // M21 là arm64; chỉ đóng gói native lib cho kiến trúc này để APK gọn.
+        ndk { abiFilters 'arm64-v8a' }
+    }
+
+    buildTypes {
+        release { minifyEnabled false }
+        debug { minifyEnabled false }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    packagingOptions {
+        resources { excludes += ['META-INF/INDEX.LIST', 'META-INF/io.netty.versions.properties'] }
+    }
+    // Model Vosk trong assets giữ nguyên, không nén thêm để giải nén nhanh và ổn định.
+    aaptOptions { noCompress 'mdl', 'fst', 'ie', 'dubm', 'mat', 'stats', 'int', 'conf' }
+}
+
+dependencies {
+    implementation 'com.alphacephei:vosk-android:0.3.75'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'net.java.dev.jna:jna:5.13.0@aar'
+}

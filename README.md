@@ -1,0 +1,72 @@
+# Ly Ly Voice — giai đoạn 1
+
+Hệ chat voice AI tại nhà trên Samsung Galaxy M21 (Android 12):
+
+- Nghe gọi **“Ly Ly”** hoặc **“Ly Ly ơi”** ngay trên máy bằng Vosk tiếng Việt (offline, màn hình tắt vẫn nghe,
+  dịch vụ nền + thông báo thường trực).
+- Khi được gọi: app xin **token tạm thời dùng một lần** từ đầu mối Vercel, rồi nối thẳng
+  WebSocket tới **Gemini Live** (`gemini-4-live`, PCM 16 kHz vào / 24 kHz ra) trò chuyện
+  hai chiều tiếng Việt, persona Ly Ly xưng em gọi anh.
+- **Nhắc lịch bằng giọng nói** đúng giờ (báo thức chính xác, lịch lưu SQLite trên máy,
+  mất mạng vẫn nhắc), xác nhận hai chiều “biết rồi” / “hoãn năm phút”, không phản hồi thì
+  nhắc lại tối đa 3 lần, ghi **nhật ký nhắc** local.
+- Trong phiên trò chuyện, Ly Ly đặt/xem/xóa lịch nhắc và tra nhật ký bằng giọng nói
+  (function calling chạy ngay trên máy).
+
+## Cấu trúc
+
+- `android/` — mã nguồn app (Java, Gradle; build thường ở máy có Android Studio/Gradle).
+- `build-apk.sh` — build APK thủ công bằng aapt2 + javac + d8 (máy này không chạy được
+  Gradle daemon nên dùng đường này; kết quả `build/LyLyVoice-1.5.apk`).
+- `vercel/` — đầu mối cấp token: `api/token.js`, `api/health.js`, `index.html`.
+- `toolchain/`, `downloads/` — JDK 17, Android SDK 34, Gradle, model Vosk (không cần giữ
+  nếu chỉ cài APK).
+
+## Khuôn mặt Ly Ly (mẫu số 2 anh đã chọn 12/12/2026)
+
+Chibi tóc bob hồng pastel vẽ vector ngay trong app (`FaceView`): màn hình tự sáng khi
+được gọi tên hoặc đến giờ nhắc, biểu cảm theo trạng thái (đang nghe có vòng sóng,
+đang nghĩ có ba chấm + mắt nhìn lên, đang nói miệng mở theo biên độ tiếng Gemini phát ra,
+nhắc lịch có chuông + nảy vui, miệng mô phỏng theo giọng đọc nhắc), chớp mắt và đung đưa nhẹ.
+Xong việc khoảng 6 giây màn hình tự đóng về tối để tránh lưu ảnh AMOLED. Chạm vào mặt để mở trang cài đặt.
+
+## Bảo mật
+
+- Khóa Gemini thật chỉ nằm trong biến môi trường Vercel (`GEMINI_API_KEY`), không xuống app.
+- Token cấp ra dùng một lần, mở phiên trong 2 phút, phiên tối đa 30 phút, và bị khóa cứng
+  model + persona + công cụ lịch nhắc ngay trong token.
+- App phải gửi mật khẩu ghép nối `DEVICE_SECRET` (anh tự đặt, giống nhau ở Vercel và trong app)
+  mới xin được token — người lạ biết địa chỉ cũng không dùng chùa hạn mức được.
+
+## Việc anh cần làm
+
+1. Tạo khóa Gemini riêng: vào Google AI Studio → Get API key → Create API key.
+2. Đưa thư mục `vercel/` lên Vercel thành project (ví dụ tên `ly-ly-voice`), rồi trong
+   Settings → Environment Variables đặt `GEMINI_API_KEY` (khóa vừa tạo) và `DEVICE_SECRET`
+   (mật khẩu ghép nối anh tự nghĩ), áp dụng cho Production, rồi Redeploy.
+3. Cài `LyLyVoice-1.5.apk` lên M21 (cho phép cài từ nguồn này nếu máy hỏi).
+4. Mở app: nhập địa chỉ Vercel + mật khẩu ghép nối → Lưu cấu hình.
+5. Bấm lần lượt 3 nút cấp quyền: micro; không tối ưu pin; báo thức chính xác.
+   Trên Samsung nên vào thêm Cài đặt → Pin → Giới hạn sử dụng nền → không bao giờ
+   đưa Ly Ly Voice vào danh sách ngủ.
+6. Bấm “Bật nghe gọi tên”, tắt màn hình, gọi “Ly Ly” hoặc “Ly Ly ơi”.
+7. Thử đặt nhắc: thêm trong app sau 2 phút, hoặc gọi Ly Ly nói
+   “đặt nhắc 2 phút nữa uống nước”. Đến giờ máy đọc nhắc, anh đáp “biết rồi”
+   hoặc “hoãn năm phút”.
+
+## Lưu ý đã biết
+
+- Chưa test trên M21 thật: độ nhạy nghe “Ly Ly ơi” (model có thể nghe thành ly ly / li li / lý lý),
+  giọng đọc tiếng Việt của máy (cần gói giọng vi-VN trong Cài đặt → Chuyển văn bản thành giọng nói),
+  và việc Samsung có giết dịch vụ nền sau nhiều giờ hay không — cần anh cài thử và báo lại.
+- Gói miễn phí AI Studio có trần token/phút và Google có thể dùng nội dung để cải tiến
+  sản phẩm: không nói chuyện nhạy cảm/nội bộ qua máy này.
+- Phiên trò chuyện tự đóng sau khoảng 75 giây im lặng để tiết kiệm hạn mức; gọi tên lại là nối mới.
+
+## Lịch nhắc quản lý tập trung trên Vercel (12/12/2026)
+
+Anh không cần vào app đặt lịch và không cần cài lại app khi đổi lịch.
+Cứ dặn Bei Bei (ví dụ "nhắc đưa Kem đi học 7h20 mỗi ngày"), Bei Bei sửa
+`vercel/api/_reminders-data.js` rồi deploy; máy M21 tự đồng bộ qua
+`GET /api/reminders` (kèm mật khẩu ghép nối) mỗi 15 phút và đặt báo thức local,
+mất mạng vẫn nhắc đúng giờ. Trong app chỉ còn danh sách lịch xem cho biết.

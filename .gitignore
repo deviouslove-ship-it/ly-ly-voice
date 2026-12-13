@@ -1,0 +1,9 @@
+# Không đưa lên GitHub: khóa, môi trường, bản dựng, mô hình lớn
+build/
+toolchain/
+*.apk
+*.keystore
+.env*
+local.properties
+.vercel/
+android/app/src/main/assets/model-vn/

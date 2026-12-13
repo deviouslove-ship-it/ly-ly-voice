@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ly Ly Voice</title>
+<style>
+  body { font-family: system-ui, sans-serif; background:#0b1220; color:#e6edf7;
+         display:grid; place-items:center; min-height:100vh; margin:0; }
+  main { text-align:center; padding:24px; }
+  h1 { font-size:28px; margin:0 0 8px; }
+  p { color:#9fb2c8; margin:4px 0; }
+  #status { margin-top:16px; font-weight:600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Ly Ly Voice 🩵</h1>
+  <p>Đầu mối cấp token tạm thời cho máy tại nhà.</p>
+  <p id="status">Đang kiểm tra…</p>
+</main>
+<script>
+fetch('/api/health').then(r => r.json()).then(d => {
+  document.getElementById('status').textContent = d.configured
+    ? 'Đã cấu hình xong, sẵn sàng cấp token.'
+    : 'Chưa cấu hình: cần đặt GEMINI_API_KEY và DEVICE_SECRET trong Vercel.';
+}).catch(() => {
+  document.getElementById('status').textContent = 'Không kiểm tra được trạng thái.';
+});
+</script>
+</body>
+</html>
