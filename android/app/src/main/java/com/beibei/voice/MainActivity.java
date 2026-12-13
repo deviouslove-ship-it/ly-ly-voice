@@ -74,7 +74,7 @@ public class MainActivity extends Activity {
         scroll.addView(root);
 
         LinearLayout hero = card();
-        FaceView facePreview = new FaceView(this);
+        FaceView facePreview = new FaceView(this, FaceView.MODE_PREVIEW);
         hero.addView(facePreview, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(300)));
         TextView name = text("Ly Ly", 28, INK, true);

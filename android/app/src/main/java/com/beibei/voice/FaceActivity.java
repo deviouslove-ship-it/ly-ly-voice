@@ -6,7 +6,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.GestureDetector;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
@@ -15,7 +17,7 @@ import android.widget.TextView;
 /**
  * Màn hình khuôn mặt Ly Ly: tự sáng lên khi được gọi tên hoặc đến giờ nhắc,
  * hiện biểu cảm theo trạng thái, xong việc tự đóng để màn hình tối lại (tránh lưu ảnh AMOLED).
- * Chạm vào màn hình để mở trang cài đặt/lịch.
+ * Chạm hai lần, hoặc nút nhỏ góc dưới, để mở trang cài đặt. Một chạm nhầm không đóng mặt.
  */
 public class FaceActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -66,18 +68,43 @@ public class FaceActivity extends Activity {
         caption.setTextColor(Color.parseColor("#F9C6DA"));
         caption.setTextSize(19);
         caption.setGravity(Gravity.CENTER);
+        float d = getResources().getDisplayMetrics().density;
         FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
         clp.gravity = Gravity.BOTTOM;
-        clp.bottomMargin = 90;
+        clp.bottomMargin = Math.round(84f * d);
         root.addView(caption, clp);
 
-        root.setOnClickListener(v -> {
-            startActivity(new android.content.Intent(this, MainActivity.class));
-            finish();
+        TextView hint = new TextView(this);
+        hint.setText("Chạm hai lần để mở cài đặt");
+        hint.setTextColor(Color.parseColor("#F9C6DA"));
+        hint.setAlpha(0.72f);
+        hint.setTextSize(13);
+        hint.setGravity(Gravity.CENTER);
+        FrameLayout.LayoutParams hlp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        hlp.gravity = Gravity.BOTTOM;
+        hlp.bottomMargin = Math.round(40f * d);
+        root.addView(hint, hlp);
+
+        GestureDetector taps = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            @Override public boolean onDoubleTap(MotionEvent e) {
+                openSettings();
+                return true;
+            }
         });
+        root.setOnTouchListener((v, e) -> {
+            taps.onTouchEvent(e);
+            return true;
+        });
+        hint.setOnClickListener(v -> openSettings());
         setContentView(root);
         hideSystemUi();
+    }
+
+    private void openSettings() {
+        startActivity(new android.content.Intent(this, MainActivity.class));
+        finish();
     }
 
     private String captionForState() {
