@@ -2,8 +2,9 @@
 // Khóa thật GEMINI_API_KEY chỉ nằm trong biến môi trường Vercel, không bao giờ xuống app.
 // App phải gửi header x-device-secret khớp DEVICE_SECRET (mật khẩu ghép nối anh tự đặt).
 import { timingSafeEqual } from 'node:crypto';
+import { isLiveLanguageCode, logUpstreamFailure, readJsonBody } from './_safe.js';
 
-const DEFAULT_VOICE = process.env.GEMINI_LIVE_VOICE || 'Callirrhoe';
+const FALLBACK_VOICE = 'Callirrhoe';
 // 10 giọng nữ anh đã nghe mẫu và chọn; app gửi tên giọng lên, server chỉ nhận trong danh sách này.
 const FEMALE_VOICES = ['Leda','Aoede','Kore','Autonoe','Laomedeia','Callirrhoe','Erinome','Achernar','Sulafat','Vindemiatrix'];
 
@@ -12,9 +13,14 @@ function liveModel() {
   return value || 'gemini-4-live';
 }
 
-function liveLanguage() {
-  const value = (process.env.GEMINI_LIVE_LANGUAGE ?? 'vi-VN').trim();
-  return value || 'vi-VN';
+export function resolveLiveVoice(raw = process.env.GEMINI_LIVE_VOICE) {
+  const value = typeof raw === 'string' ? raw.trim() : '';
+  return FEMALE_VOICES.includes(value) ? value : FALLBACK_VOICE;
+}
+
+export function resolveLiveLanguage(raw = process.env.GEMINI_LIVE_LANGUAGE) {
+  const value = typeof raw === 'string' ? raw.trim() : '';
+  return isLiveLanguageCode(value) ? value : 'vi-VN';
 }
 
 // Gemini 2.5 / 2.0 native-audio tự nhận ngôn ngữ và lỗi setup nếu gửi languageCode.
@@ -28,7 +34,7 @@ function speechConfigFor(voice, model) {
     voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } },
   };
   if (!modelOmitsSpeechLanguage(model)) {
-    speechConfig.languageCode = liveLanguage();
+    speechConfig.languageCode = resolveLiveLanguage();
   }
   return speechConfig;
 }
@@ -219,9 +225,10 @@ export default async function handler(req, res) {
     return res.status(401).json({ error: 'unauthorized' });
   }
 
-  const requested = req.body && typeof req.body.voice === 'string' ? req.body.voice : '';
-  const voice = FEMALE_VOICES.includes(requested) ? requested : DEFAULT_VOICE;
-  const resumeHandle = cleanResumeHandle(req.body && req.body.resume_handle);
+  const incoming = readJsonBody(req);
+  const requested = typeof incoming.voice === 'string' ? incoming.voice : '';
+  const voice = FEMALE_VOICES.includes(requested) ? requested : resolveLiveVoice();
+  const resumeHandle = cleanResumeHandle(incoming.resume_handle);
   const model = liveModel();
   const setup = buildSetup(voice, resumeHandle);
   const now = Date.now();
@@ -243,12 +250,18 @@ export default async function handler(req, res) {
       body: JSON.stringify(body),
     });
   } catch (e) {
+    logUpstreamFailure('token', 0, e instanceof Error ? e.message : '');
     return res.status(502).json({ error: 'upstream_unreachable' });
   }
 
-  const data = await upstream.json().catch(() => ({}));
+  const raw = await upstream.text().catch(() => '');
+  let data = {};
+  if (raw) {
+    try { data = JSON.parse(raw); } catch { data = {}; }
+  }
   if (!upstream.ok || !data.name) {
     // Không trả chi tiết lỗi gốc của Google ra ngoài (có thể chứa thông tin khóa).
+    logUpstreamFailure('token', upstream.status, upstream.ok ? 'missing token name' : raw);
     return res.status(502).json({ error: 'token_create_failed', status: upstream.status });
   }
 

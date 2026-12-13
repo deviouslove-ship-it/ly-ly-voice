@@ -239,7 +239,7 @@ public class VoiceService extends Service {
                     JSONArray arr = root.optJSONArray("reminders");
                     if (arr == null) return;
                     java.util.List<Object[]> items = new java.util.ArrayList<>();
-                    java.util.TimeZone vn = java.util.TimeZone.getTimeZone("Asia/Ho_Chi_Minh");
+                    long nowMs = System.currentTimeMillis();
                     for (int i = 0; i < arr.length(); i++) {
                         JSONObject o = arr.getJSONObject(i);
                         if (!o.optBoolean("enabled", true)) continue;
@@ -252,33 +252,11 @@ public class VoiceService extends Service {
                         int minute = Integer.parseInt(hm[1]);
                         if (!ScheduleMath.validClock(hour, minute)) continue;
                         boolean daily = ScheduleMath.isDailyRepeat(o.optString("repeat", ""));
-                        java.util.Calendar cal = java.util.Calendar.getInstance(vn);
-                        cal.setLenient(false);
-                        String date = o.optString("date", "");
-                        if (!daily && date.matches("\\d{4}-\\d{2}-\\d{2}")) {
-                            String[] ymd = date.split("-");
-                            cal.set(java.util.Calendar.YEAR, Integer.parseInt(ymd[0]));
-                            cal.set(java.util.Calendar.MONTH, Integer.parseInt(ymd[1]) - 1);
-                            cal.set(java.util.Calendar.DAY_OF_MONTH, Integer.parseInt(ymd[2]));
-                        }
-                        cal.set(java.util.Calendar.HOUR_OF_DAY, hour);
-                        cal.set(java.util.Calendar.MINUTE, minute);
-                        cal.set(java.util.Calendar.SECOND, 0);
-                        cal.set(java.util.Calendar.MILLISECOND, 0);
-                        long at;
-                        try {
-                            at = cal.getTimeInMillis();
-                        } catch (IllegalArgumentException bad) {
-                            Log.w(TAG, "Bỏ lịch giờ không hợp lệ: " + title);
-                            continue;
-                        }
-                        long nowMs = System.currentTimeMillis();
-                        if (daily) {
-                            at = ScheduleMath.managedDailyTrigger(at, nowMs);
-                            if (at < 0) continue;
-                        } else if (at <= nowMs && !ScheduleMath.shouldMakeup(at, nowMs)) {
-                            continue; // lịch một lần đã qua quá 30 phút
-                        }
+                        // Một lần có date, kể cả khi không có repeat, đặt đúng ngày đó.
+                        long at = ScheduleMath.vercelTriggerAt(
+                                o.optString("repeat", ""), o.optString("date", ""),
+                                hour, minute, nowMs);
+                        if (at < 0) continue;
                         items.add(new Object[]{ext, title, at, daily});
                     }
                     java.util.List<Long> removed = Db.get(this).syncManagedReminders(items);
@@ -1724,7 +1702,14 @@ public class VoiceService extends Service {
                         .put("hard", args.optBoolean("hard", false))
                         .put("search", args.optBoolean("search", false));
                 JSONObject resp = postToVercel("/api/think", body, 90000);
-                return new JSONObject().put("answer", resp.optString("text", ""))
+                boolean ok = !resp.has("ok") || resp.optBoolean("ok");
+                String text = resp.optString("text", "").trim();
+                if (!ok || text.isEmpty()) {
+                    return new JSONObject()
+                            .put("error", resp.optString("error", "empty_answer"))
+                            .put("note", "Không nghĩ ra câu trả lời. Nói với anh là em chưa nghĩ ra và mời anh hỏi lại.");
+                }
+                return new JSONObject().put("answer", text)
                         .put("model", resp.optString("model", ""));
             }
             case "remember": {

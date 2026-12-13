@@ -2,6 +2,9 @@ package com.beibei.voice;
 
 import org.junit.Test;
 
+import java.util.Calendar;
+import java.util.TimeZone;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
@@ -90,6 +93,54 @@ public class ScheduleMathTest {
         assertTrue(ScheduleMath.shouldApplyDeleteKeyword("school", "đưa Kem đi học", "Kem"));
         assertFalse(ScheduleMath.shouldApplyDeleteKeyword("school", "uống nước", "Kem"));
         assertFalse(ScheduleMath.shouldApplyDeleteKeyword("school", "đưa Kem đi học", " "));
+    }
+
+    @Test
+    public void oneShotWithDateAndNoRepeatUsesThatDate() {
+        long now = ict(2026, 12, 13, 10, 0);
+        for (String repeat : new String[]{null, "", "once"}) {
+            long at = ScheduleMath.vercelTriggerAt(repeat, " 2026-12-20 ", 7, 20, now);
+            assertVietnam(at, 2026, 12, 20, 7, 20);
+            assertNotEquals(ict(2026, 12, 13, 7, 20), at);
+        }
+    }
+
+    @Test
+    public void oneShotWithoutDateUsesTodayAndDailyIgnoresDate() {
+        long now = ict(2026, 12, 13, 6, 0);
+        long today = ScheduleMath.vercelTriggerAt(null, "", 7, 20, now);
+        assertVietnam(today, 2026, 12, 13, 7, 20);
+        long daily = ScheduleMath.vercelTriggerAt("daily", "2026-12-20", 7, 20, now);
+        assertVietnam(daily, 2026, 12, 13, 7, 20);
+    }
+
+    @Test
+    public void oneShotRejectsBadDatesAndLongPast() {
+        long now = ict(2026, 12, 13, 10, 0);
+        assertEquals(-1L, ScheduleMath.vercelTriggerAt("once", "2026-02-31", 7, 20, now));
+        assertEquals(-1L, ScheduleMath.vercelTriggerAt(null, "2026-12-01", 7, 20, now));
+        long recent = ScheduleMath.vercelTriggerAt("once", "2026-12-13", 9, 50, now);
+        assertVietnam(recent, 2026, 12, 13, 9, 50);
+    }
+
+    private static long ict(int year, int month, int day, int hour, int minute) {
+        Calendar cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
+        cal.setLenient(false);
+        cal.clear();
+        cal.setTimeZone(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
+        cal.set(year, month - 1, day, hour, minute, 0);
+        cal.set(Calendar.MILLISECOND, 0);
+        return cal.getTimeInMillis();
+    }
+
+    private static void assertVietnam(long at, int year, int month, int day, int hour, int minute) {
+        Calendar cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
+        cal.setTimeInMillis(at);
+        assertEquals(year, cal.get(Calendar.YEAR));
+        assertEquals(month - 1, cal.get(Calendar.MONTH));
+        assertEquals(day, cal.get(Calendar.DAY_OF_MONTH));
+        assertEquals(hour, cal.get(Calendar.HOUR_OF_DAY));
+        assertEquals(minute, cal.get(Calendar.MINUTE));
     }
 
     @Test

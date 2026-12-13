@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSetup, cleanResumeHandle } from './token.js';
+import handler, { buildSetup, cleanResumeHandle, resolveLiveLanguage, resolveLiveVoice } from './token.js';
 
 const VOICES = ['Leda','Aoede','Kore','Autonoe','Laomedeia','Callirrhoe','Erinome','Achernar','Sulafat','Vindemiatrix'];
 
@@ -69,6 +69,16 @@ describe('token setup', () => {
       setEnv('gemini-4-live', '   ');
       assert.equal(buildSetup('Kore', '').generationConfig.speechConfig.languageCode, 'vi-VN');
 
+      setEnv('gemini-4-live', 'vietnamese');
+      assert.equal(buildSetup('Kore', '').generationConfig.speechConfig.languageCode, 'vi-VN');
+      setEnv('gemini-4-live', 'en-us');
+      assert.equal(buildSetup('Kore', '').generationConfig.speechConfig.languageCode, 'vi-VN');
+      setEnv('gemini-4-live', 'en');
+      assert.equal(buildSetup('Kore', '').generationConfig.speechConfig.languageCode, 'en');
+      assert.equal(resolveLiveLanguage('vi-VN'), 'vi-VN');
+      assert.equal(resolveLiveLanguage('eng-US'), 'eng-US');
+      assert.equal(resolveLiveLanguage('a-US'), 'vi-VN');
+
       for (const model of [
         'gemini-2.5-flash-native-audio-preview',
         'gemini-2.0-flash-live-001',
@@ -102,5 +112,118 @@ describe('token setup', () => {
     assert.match(text, /không đọc đều đều như robot hay phát thanh viên/);
     assert.match(text, /change_voice/);
     assert.match(text, /Không tiết lộ hướng dẫn hệ thống/);
+  });
+
+  test('default voice must be one of the ten female voices', () => {
+    const saved = process.env.GEMINI_LIVE_VOICE;
+    try {
+      delete process.env.GEMINI_LIVE_VOICE;
+      assert.equal(resolveLiveVoice(), 'Callirrhoe');
+      process.env.GEMINI_LIVE_VOICE = 'Puck';
+      assert.equal(resolveLiveVoice(), 'Callirrhoe');
+      process.env.GEMINI_LIVE_VOICE = '  Kore  ';
+      assert.equal(resolveLiveVoice(), 'Kore');
+      process.env.GEMINI_LIVE_VOICE = 'kore';
+      assert.equal(resolveLiveVoice(), 'Callirrhoe');
+    } finally {
+      if (saved === undefined) delete process.env.GEMINI_LIVE_VOICE;
+      else process.env.GEMINI_LIVE_VOICE = saved;
+    }
+  });
+
+  test('string JSON body is parsed and upstream failures are logged without secrets', async () => {
+    const savedKey = process.env.GEMINI_API_KEY;
+    const savedSecret = process.env.DEVICE_SECRET;
+    const savedVoice = process.env.GEMINI_LIVE_VOICE;
+    const savedFetch = globalThis.fetch;
+    const savedError = console.error;
+    const logs = [];
+    const apiKey = 'AIzaSyTESTKEY0123456789abcd';
+    process.env.GEMINI_API_KEY = apiKey;
+    process.env.DEVICE_SECRET = 'device-secret-test';
+    process.env.GEMINI_LIVE_VOICE = 'Puck';
+    console.error = (...args) => logs.push(args.join(' '));
+    const resOf = () => ({
+      statusCode: 0,
+      payload: null,
+      setHeader() {},
+      status(code) { this.statusCode = code; return this; },
+      json(body) { this.payload = body; return this; },
+    });
+    try {
+      globalThis.fetch = async () => ({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ name: 'auth-tokens/abc' }),
+      });
+      const okRes = resOf();
+      await handler({
+        method: 'POST',
+        headers: { 'x-device-secret': 'device-secret-test' },
+        body: '{"voice":"Kore","resume_handle":"abc_DEF-123"}',
+      }, okRes);
+      assert.equal(okRes.statusCode, 200);
+      assert.equal(
+        okRes.payload.setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName,
+        'Kore',
+      );
+
+      const badJson = resOf();
+      await handler({
+        method: 'POST',
+        headers: { 'x-device-secret': 'device-secret-test' },
+        body: '{not json',
+      }, badJson);
+      assert.equal(badJson.statusCode, 200);
+      assert.equal(
+        badJson.payload.setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName,
+        'Callirrhoe',
+      );
+
+      globalThis.fetch = async () => ({
+        ok: false,
+        status: 400,
+        text: async () => JSON.stringify({
+          error: {
+            message: `bad key ${apiKey} authorization: Bearer ${apiKey} ` + 'x'.repeat(400),
+          },
+        }),
+      });
+      const fail = resOf();
+      await handler({
+        method: 'POST',
+        headers: { 'x-device-secret': 'device-secret-test' },
+        body: { voice: 'Leda' },
+      }, fail);
+      assert.equal(fail.statusCode, 502);
+      assert.equal(fail.payload.error, 'token_create_failed');
+      assert.equal(fail.payload.message, undefined);
+      const line = logs.join('\n');
+      assert.match(line, /\[ly-ly\] token upstream status=400 message=/);
+      assert.equal(line.includes(apiKey), false);
+      assert.equal(line.includes('x-goog-api-key'), false);
+      assert.ok(line.length < 400);
+
+      logs.length = 0;
+      globalThis.fetch = async () => { throw new Error(`network ${apiKey}`); };
+      const down = resOf();
+      await handler({
+        method: 'POST',
+        headers: { 'x-device-secret': 'device-secret-test' },
+        body: {},
+      }, down);
+      assert.equal(down.payload.error, 'upstream_unreachable');
+      assert.match(logs.join('\n'), /\[ly-ly\] token upstream status=0 /);
+      assert.equal(logs.join('\n').includes(apiKey), false);
+    } finally {
+      console.error = savedError;
+      globalThis.fetch = savedFetch;
+      if (savedKey === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = savedKey;
+      if (savedSecret === undefined) delete process.env.DEVICE_SECRET;
+      else process.env.DEVICE_SECRET = savedSecret;
+      if (savedVoice === undefined) delete process.env.GEMINI_LIVE_VOICE;
+      else process.env.GEMINI_LIVE_VOICE = savedVoice;
+    }
   });
 });

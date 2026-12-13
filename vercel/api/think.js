@@ -1,4 +1,5 @@
 import { secretOk, VN_TIME } from './_auth.js';
+import { logUpstreamFailure, readJsonBody } from './_safe.js';
 
 // Bộ não tầng hai/ba: Flash-Lite nghĩ thường ngày (500 lượt/ngày gói miễn phí),
 // Hydrogen cho câu thật khó (20 lượt/ngày), kèm tìm kiếm Google khi cần tin mới.
@@ -13,19 +14,43 @@ async function ask(model, question, search) {
     generationConfig: { maxOutputTokens: 1200 },
   };
   if (search) body.tools = [{ google_search: {} }];
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-    { method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
-      body: JSON.stringify(body) });
+  let res;
+  try {
+    res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+      { method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
+        body: JSON.stringify(body) });
+  } catch (e) {
+    const err = new Error('upstream_unreachable');
+    err.status = 0;
+    err.detail = e instanceof Error ? e.message : 'upstream_unreachable';
+    throw err;
+  }
+  const raw = await res.text();
+  let data = {};
+  if (raw) {
+    try { data = JSON.parse(raw); }
+    catch { data = { error: { message: raw.slice(0, 500) } }; }
+  }
   if (!res.ok) {
     const err = new Error(`gemini_${res.status}`);
     err.status = res.status;
+    err.detail = data.error ? data : raw;
     throw err;
   }
-  const data = await res.json();
   const parts = data?.candidates?.[0]?.content?.parts || [];
-  return parts.map(p => p.text || '').join('').trim();
+  return parts.map(p => (p && p.text) || '').join('').trim();
+}
+
+async function attempt(model, question, search) {
+  try {
+    const text = await ask(model, question, search);
+    return { ok: true, text };
+  } catch (e) {
+    logUpstreamFailure('think', e.status || 0, e.detail || '');
+    return { ok: false, status: e.status || 0 };
+  }
 }
 
 export default async function handler(req, res) {
@@ -35,24 +60,36 @@ export default async function handler(req, res) {
     return res.status(503).json({ error: 'missing_config' });
   }
   if (!secretOk(req)) return res.status(401).json({ error: 'unauthorized' });
-  const { question, hard, search } = req.body || {};
+  const body = readJsonBody(req);
+  const { question, hard, search } = body;
   if (!question || typeof question !== 'string') {
     return res.status(400).json({ error: 'missing_question' });
   }
-  try {
-    const model = hard ? MODELS.hard : MODELS.lite;
-    try {
-      const text = await ask(model, question.slice(0, 4000), !!search);
-      return res.status(200).json({ ok: true, model, text });
-    } catch (e) {
-      // Hết quota Hydrogen (429) thì hạ xuống Flash-Lite, không treo.
-      if (hard && (e.status === 429 || e.status === 503)) {
-        const text = await ask(MODELS.lite, question.slice(0, 4000), !!search);
-        return res.status(200).json({ ok: true, model: MODELS.lite, fallback: true, text });
-      }
-      throw e;
-    }
-  } catch (e) {
-    return res.status(502).json({ error: 'think_failed', status: e.status || 0 });
+  const q = question.slice(0, 4000);
+  const wantHard = !!hard;
+  const primary = wantHard ? MODELS.hard : MODELS.lite;
+  const first = await attempt(primary, q, !!search);
+  if (first.ok && first.text) {
+    return res.status(200).json({ ok: true, model: primary, text: first.text });
   }
+  // Hydrogen lỗi bất kỳ status (404 model, 429, 503, …) hoặc trả text rỗng
+  // thì hạ xuống Flash-Lite. Text rỗng sau đó là lỗi, để Ly Ly nói thay vì im.
+  if (wantHard) {
+    const second = await attempt(MODELS.lite, q, !!search);
+    if (second.ok && second.text) {
+      return res.status(200).json({
+        ok: true, model: MODELS.lite, fallback: true, text: second.text,
+      });
+    }
+    if (!first.ok && !second.ok) {
+      return res.status(502).json({
+        error: 'think_failed', status: second.status || first.status || 0,
+      });
+    }
+    return res.status(200).json({ ok: false, error: 'empty_answer' });
+  }
+  if (!first.ok) {
+    return res.status(502).json({ error: 'think_failed', status: first.status || 0 });
+  }
+  return res.status(200).json({ ok: false, error: 'empty_answer' });
 }

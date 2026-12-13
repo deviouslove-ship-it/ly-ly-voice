@@ -1,1 +1,7 @@
-{"engines":{"node":">=18"},"name":"bei-bei-voice","private":true,"type":"module"}
+{
+  "engines": { "node": ">=18" },
+  "name": "ly-ly-voice",
+  "private": true,
+  "scripts": { "test": "node --test --test-concurrency=1 api/*.test.js" },
+  "type": "module"
+}
