@@ -40,7 +40,8 @@ async function ask(model, question, search) {
     throw err;
   }
   const parts = data?.candidates?.[0]?.content?.parts || [];
-  return parts.map(p => (p && p.text) || '').join('').trim();
+  return parts.filter(p => p && !p.thought && typeof p.text === 'string')
+    .map(p => p.text).join('').trim();
 }
 
 async function attempt(model, question, search) {
