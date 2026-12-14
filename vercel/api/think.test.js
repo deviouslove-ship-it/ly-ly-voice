@@ -76,6 +76,15 @@ describe('think', () => {
       assert.equal(logged.includes('x-goog-api-key'), false);
       assert.ok(logged.length < 400);
 
+      queue.push(jsonResponse(200, {
+        candidates: [{ content: { parts: [
+          { thought: true, text: 'nội dung suy luận nội bộ' },
+          { text: 'chỉ đọc câu trả lời' },
+        ] } }],
+      }));
+      res = await post({ question: 'hỏi thử', hard: false });
+      assert.equal(res.payload.text, 'chỉ đọc câu trả lời');
+
       calls.length = 0;
       logs.length = 0;
       queue.push(jsonResponse(400, { error: { message: 'bad request' } }), answer('từ lite'));
