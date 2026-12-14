@@ -12,8 +12,18 @@ export JAVA_HOME="$ROOT/toolchain/jdk"
 export PATH="$JAVA_HOME/bin:$PATH"
 DEPS="$ROOT/downloads/deps"
 APP="$ROOT/android/app/src/main"
+GRADLE_FILE="$ROOT/android/app/build.gradle"
 WORK="$ROOT/build/manual"
-OUT="$ROOT/build/LyLyVoice-2.4.2.apk"
+# Khớp defaultConfig trong build.gradle. Nếu không đọc được thì dùng bản hiện tại.
+VERSION_CODE=21
+VERSION_NAME=2.4.3
+if [[ -f "$GRADLE_FILE" ]]; then
+  parsed_code="$(sed -n "s/^[[:space:]]*versionCode[[:space:]]\+\([0-9][0-9]*\).*/\1/p" "$GRADLE_FILE" | head -n 1)"
+  parsed_name="$(sed -n "s/^[[:space:]]*versionName[[:space:]]\+['\"]\([^'\"]*\)['\"].*/\1/p" "$GRADLE_FILE" | head -n 1)"
+  if [[ -n "$parsed_code" ]]; then VERSION_CODE="$parsed_code"; fi
+  if [[ -n "$parsed_name" ]]; then VERSION_NAME="$parsed_name"; fi
+fi
+OUT="$ROOT/build/LyLyVoice-${VERSION_NAME}.apk"
 
 rm -rf "$WORK"
 mkdir -p "$WORK/gen" "$WORK/classes" "$WORK/dex" "$WORK/vosk" "$ROOT/build"
@@ -37,7 +47,7 @@ sed 's|<manifest |<manifest package="com.beibei.voice" |' "$APP/AndroidManifest.
   -A "$APP/assets" \
   --java "$WORK/gen" \
   --min-sdk-version 26 --target-sdk-version 31 \
-  --version-code 20 --version-name 2.4.2
+  --version-code "$VERSION_CODE" --version-name "$VERSION_NAME"
 
 # 2) Biên dịch Java
 find "$APP/java" "$WORK/gen" -name '*.java' > "$WORK/sources.txt"
