@@ -44,4 +44,13 @@ public class AudioGateTest {
         assertTrue(AudioGate.refreshIdle(false, true));
         assertTrue(AudioGate.refreshIdle(true, false));
     }
+
+    @Test
+    public void admitsSofterVoiceOnlyOnCalibratedQuietRoute() {
+        double gate = AudioGate.noiseGate(100);
+        assertTrue(AudioGate.bargeCandidateLevel(1200, gate, true) <= 2200);
+        assertTrue(AudioGate.bargeCandidateLevel(1200, gate, false) > 2200);
+        assertTrue(AudioGate.bargeCandidateLevel(2000, gate, true) > 2200);
+        assertTrue(AudioGate.bargeCandidateLevel(1400, gate, true) > 2000);
+    }
 }

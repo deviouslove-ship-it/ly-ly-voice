@@ -17,8 +17,8 @@ public class StoryInterruptTest {
         assertTrue(StoryInterrupt.haltPhrase("thôi nhé"));
         assertTrue(StoryInterrupt.haltPhrase("im"));
         assertTrue(StoryInterrupt.haltPhrase("im lặng"));
-        assertTrue(StoryInterrupt.haltPhrase("Ly Ly ơi"));
-        assertTrue(StoryInterrupt.haltPhrase("ly ly"));
+        assertFalse(StoryInterrupt.haltPhrase("Ly Ly ơi"));
+        assertFalse(StoryInterrupt.haltPhrase("ly ly"));
         assertTrue(StoryInterrupt.haltPhrase("ngừng kể"));
     }
 
@@ -42,8 +42,18 @@ public class StoryInterruptTest {
         assertTrue(StoryInterrupt.resumePhrase("em kể tiếp câu chuyện"));
         assertFalse(StoryInterrupt.resumePhrase("kể chuyện"));
         assertFalse(StoryInterrupt.resumePhrase("tạm dừng"));
-        assertTrue(StoryInterrupt.HALT_NOTICE.contains("kể tiếp"));
-        assertTrue(StoryInterrupt.HALT_NOTICE.contains("không nói nốt"));
-        assertFalse(StoryInterrupt.HALT_NOTICE.contains("tự nối"));
+    }
+
+    @Test
+    public void distinguishesPauseContinuationAndGoodbye() {
+        assertTrue(StoryInterrupt.haltPhrase("Ly Ly ơi, dừng kể nhé"));
+        assertFalse(StoryInterrupt.haltPhrase("Ly Ly ơi, cho anh hỏi"));
+        assertFalse(StoryInterrupt.haltPhrase("đừng dừng"));
+        assertFalse(StoryInterrupt.haltPhrase("chỉ một chút thôi"));
+        assertTrue(StoryInterrupt.resumePhrase("thôi nhé, kể tiếp đi"));
+        assertFalse(StoryInterrupt.endPhrase("thôi nhé, kể tiếp đi"));
+        assertFalse(StoryInterrupt.endPhrase("thôi nhé"));
+        assertFalse(StoryInterrupt.endPhrase("kể chuyện tạm biệt mùa hè"));
+        assertTrue(StoryInterrupt.endPhrase("Ly Ly ơi, tạm biệt em nhé"));
     }
 }

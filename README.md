@@ -82,3 +82,17 @@ Cứ dặn Bei Bei (ví dụ "nhắc đưa Kem đi học 7h20 mỗi ngày"), Bei
 `vercel/api/_reminders-data.js` rồi deploy; máy M21 tự đồng bộ qua
 `GET /api/reminders` (kèm mật khẩu ghép nối) mỗi 15 phút và đặt báo thức local,
 mất mạng vẫn nhắc đúng giờ. Trong app chỉ còn danh sách lịch xem cho biết.
+
+## Kiểm tra hội thoại sau sửa lỗi
+
+- Gọi “Ly Ly ơi, mai trời thế nào?” liền một mạch trên Wi‑Fi và thử lại khi kết nối chậm.
+  App giữ tối đa 3 giây PCM trong RAM trong khi nối, ưu tiên phần đầu câu;
+  nếu nhận được tiếng nói lúc đó, app gửi đoạn này trước khi mở luồng mic trực tiếp.
+- Khi Ly Ly đang kể, chen “Ly Ly ơi, cho anh hỏi” hoặc “đừng dừng”. Chen lời sẽ nhường
+  lượt nói, không bị hiểu thành kết thúc phiên. Thử “dừng kể nhé”, “thôi nhé, kể tiếp đi”
+  và “tạm biệt” riêng để phân biệt dừng kể, kể tiếp và kết thúc phiên.
+- Thử ở hai mức âm lượng trên loa M21 và Bluetooth, có và không có TV. Ngưỡng mặc định
+  vẫn giữ với tuyến chưa hiệu chuẩn hoặc vọng lớn. Chỉ dùng ngưỡng nhạy hơn khi bộ khử vọng
+  của loa máy đang bật và đã quan sát được nền vọng thấp; kiểm tra cả ngắt hụt lẫn tự ngắt do tiếng loa.
+- Chờ nhắc lịch và xác nhận “biết rồi” hoặc “hoãn năm phút” để kiểm tra đường Vosk offline
+  vẫn hoạt động. Các phép đo độ trễ và tiếng vọng cần chạy trên máy thật.

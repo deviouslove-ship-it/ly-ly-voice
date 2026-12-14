@@ -36,6 +36,17 @@ public final class AudioGate {
     }
 
     /**
+     * Chỉ nới ngưỡng sau khi đo được nền vọng đủ yên trên đường loa máy có AEC.
+     * Nếu chưa biết tuyến âm thanh hoặc vọng cao thì giữ nguyên ngưỡng cũ.
+     */
+    public static double bargeCandidateLevel(double echoBaseline, double noiseGate,
+                                             boolean verifiedQuietRoute) {
+        if (!verifiedQuietRoute || echoBaseline > 1700.0) return bargeLevel(echoBaseline);
+        return Math.max(noiseGate * 1.2, Math.max(1800.0,
+                Math.max(echoBaseline * 1.5, echoBaseline + 550.0)));
+    }
+
+    /**
      * True khi khung này phải thay bằng im lặng trước khi gửi lên Gemini.
      * Chỉ gửi tiếp tiếng đã vượt sàn vọng loa. Khung vừa nhích trên nền nhiễu
      * không được tính là chen lời, nếu không câu chào bị xóa ngay.
