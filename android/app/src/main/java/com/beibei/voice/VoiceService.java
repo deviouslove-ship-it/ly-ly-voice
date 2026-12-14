@@ -91,7 +91,7 @@ public class VoiceService extends Service {
     /** Biên độ tiếng đang phát (0..1) để miệng Ly Ly cử động khớp tiếng. */
     public static volatile float mouthLevel = 0f;
     public static volatile boolean ttsSpeakingPublic = false;
-    /** Gợi ý giọng người vừa gọi tên: "anh" (giọng nam), "chị" (giọng nữ), "" chưa rõ. */
+    /** Gợi ý giọng người vừa gọi tên: "anh", "chị", "bạn nhỏ", hoặc "unknown". */
     public static volatile String speakerAddress = "";
     public static volatile double speakerPitchHz = 0;
     public static volatile String micInfo = "Micro: chưa rõ";
@@ -105,10 +105,18 @@ public class VoiceService extends Service {
     private Model model;
     private Recognizer recognizer;        // nghe gọi tên, ngữ pháp giới hạn cụm kích hoạt
     private Recognizer confirmRecognizer; // nghe xác nhận nhắc lịch, ngữ pháp giới hạn
+    private Recognizer bargeRecognizer;   // lệnh dừng nghe trên máy khi Ly Ly đang nói
+    private int reportedCaptureRate = SAMPLE_RATE;
+    private int hotBargeFrames = 0;
     private double smoothGain = 1.0;
     private final StringBuilder userTurnText = new StringBuilder();
     private final StringBuilder modelTurnText = new StringBuilder();
     private volatile boolean storyMode = false;
+    /** Người nghe đã ngắt chuyện. Không tự kể tiếp cho đến khi họ nói "kể tiếp". */
+    private volatile boolean storyHalted = false;
+    private volatile boolean haltNoticeSent = false;
+    /** Phiên đang nối có khôi phục hội thoại cũ hay không. */
+    private volatile boolean connectingIsResume = false;
     private volatile int storyContinuations = 0;
     private AudioRecord recorder;
     private Thread audioThread;
@@ -316,7 +324,7 @@ public class VoiceService extends Service {
                 endSession("Anh đã kết thúc phiên nói chuyện.");
             } else if (state == State.WAKE) {
                 pendingTalk = false;
-                startSession();
+                startFreshTalk();
             }
             return START_STICKY;
         }
@@ -441,7 +449,7 @@ public class VoiceService extends Service {
                         startAudio();
                         if (pendingTalk && state == State.WAKE) {
                             pendingTalk = false;
-                            main.post(this::startSession);
+                            main.post(this::startFreshTalk);
                         } else if (state == State.WAKE) {
                             setStatus("Đang nghe — anh gọi “Ly Ly” hoặc “Ly Ly ơi” nhé");
                         }
@@ -464,6 +472,9 @@ public class VoiceService extends Service {
             if (confirmRecognizer != null) {
                 try { confirmRecognizer.close(); } catch (Exception ignored) { }
             }
+            if (bargeRecognizer != null) {
+                try { bargeRecognizer.close(); } catch (Exception ignored) { }
+            }
             recognizer = new Recognizer(model, SAMPLE_RATE,
                     "[\"ly ly\", \"ly ly ơi\", \"li li\", \"lý lý\", \"lì lì\", \"[unk]\"]");
             recognizer.setMaxAlternatives(3);
@@ -473,10 +484,16 @@ public class VoiceService extends Service {
                     + "\"hoãn\", \"năm phút\", \"nhắc lại\", \"để sau\", \"chút nữa\", \"[unk]\"]");
             confirmRecognizer.setMaxAlternatives(3);
             confirmRecognizer.setEndpointerDelays(6.0f, 1.0f, 15.0f);
+            bargeRecognizer = new Recognizer(model, SAMPLE_RATE,
+                    "[\"tạm dừng\", \"dừng\", \"dừng lại\", \"dừng đi\", \"thôi\", \"thôi đi\", "
+                    + "\"thôi nhé\", \"im\", \"im đi\", \"im lặng\", \"ngừng\", \"ngừng nói\", "
+                    + "\"ngừng kể\", \"tạm ngừng\", \"ly ly\", \"ly ly ơi\", \"kể tiếp\", \"[unk]\"]");
+            bargeRecognizer.setMaxAlternatives(1);
             return true;
         } catch (Exception e) {
             recognizer = null;
             confirmRecognizer = null;
+            bargeRecognizer = null;
             setStatus("Không tạo được bộ nhận diện: " + e.getMessage());
             return false;
         }
@@ -499,6 +516,7 @@ public class VoiceService extends Service {
             setStatus("Micro không bắt đầu ghi được");
             return;
         }
+        noteCaptureRate();
         audioThread = new Thread(this::audioLoop, "beibei-audio");
         audioThread.start();
     }
@@ -597,10 +615,23 @@ public class VoiceService extends Service {
         applyInputRoute();
         try {
             recorder.startRecording();
+            noteCaptureRate();
         } catch (Exception e) {
             Log.w(TAG, "mở lại micro lỗi", e);
             releaseRecorder();
         }
+    }
+
+    /** getSampleRate() trên M21 hay báo 0 hoặc 44100/48000 dù PCM vẫn là 16 kHz. */
+    private void noteCaptureRate() {
+        int reported = 0;
+        AudioRecord rec = recorder;
+        if (rec != null) {
+            try { reported = rec.getSampleRate(); } catch (Exception ignored) { }
+        }
+        reportedCaptureRate = reported;
+        Log.i(TAG, "Micro xin " + SAMPLE_RATE + " Hz, HAL báo " + reported
+                + " Hz, cao độ dùng " + CaptureChecks.pcmRateForPitch(SAMPLE_RATE, reported) + " Hz");
     }
 
     /** Chọn micro: USB > có dây > Bluetooth > micro máy, rồi chỉnh đường loa. */
@@ -696,6 +727,7 @@ public class VoiceService extends Service {
                 try {
                     if (recognizer != null) recognizer.reset();
                     if (confirmRecognizer != null) confirmRecognizer.reset();
+                    if (bargeRecognizer != null) bargeRecognizer.reset();
                 } catch (Exception e) {
                     Log.w(TAG, "reset recognizer", e);
                 }
@@ -823,6 +855,8 @@ public class VoiceService extends Service {
     }
 
     private void appendRecent(byte[] buf, int n) {
+        if ((n & 1) == 1) n--;
+        if (n <= 0) return;
         for (int i = 0; i < n; i++) {
             recentPcm[recentPos] = buf[i];
             recentPos++;
@@ -830,71 +864,34 @@ public class VoiceService extends Service {
         }
     }
 
+    /** Xóa tiếng người nói trước, để lần gọi tên sau không đo nhầm giọng cũ. */
+    private void clearRecentPcm() {
+        recentPos = 0;
+        recentFull = false;
+    }
+
     /**
-     * Đo cao độ cơ bản (F0) của giọng vừa gọi tên bằng tự tương quan.
-     * Giọng nam trưởng thành thường 85–155 Hz, giọng nữ 165–255 Hz.
-     * Trả về "anh", "chị" hoặc "" nếu chưa đủ chắc.
+     * YIN trên 1,2 giây PCM mới nhất, đúng tốc độ của buffer (16 kHz đã xin,
+     * không dùng số HAL báo lệch). Trả về anh / chị / bạn nhỏ / unknown.
      */
     private String detectSpeakerAddress() {
-        int total = recentFull ? recentPcm.length : recentPos;
-        int samplesAll = total / 2;
-        // Chỉ xét 1,6 giây cuối: chính câu gọi tên, tránh lẫn tiếng nói/TV trước đó.
-        int samples = Math.min(samplesAll, 25600);
-        if (samples < 8000) return "";
-        short[] x = new short[samples];
-        int startSample = samplesAll - samples;
-        int start = recentFull ? recentPos : 0;
-        for (int i = 0; i < samples; i++) {
-            int idx = (start + (startSample + i) * 2) % recentPcm.length;
-            x[i] = (short) ((recentPcm[idx] & 0xff) | (recentPcm[(idx + 1) % recentPcm.length] << 8));
-        }
-        java.util.ArrayList<Double> pitches = new java.util.ArrayList<>();
-        int frame = 640; // 40ms
-        int hop = 320;
-        for (int off = 0; off + frame < samples; off += hop) {
-            double energy = 0;
-            for (int i = 0; i < frame; i++) energy += (double) x[off + i] * x[off + i];
-            double frameRms = Math.sqrt(energy / frame);
-            if (frameRms < 500) continue;
-            // Tự tương quan chuẩn hóa theo năng lượng đoạn chồng lấp của từng lag,
-            // tránh thiên lệch về lag nhỏ (đo cao độ cao giả, nam thành nữ).
-            double best = 0; int bestLag = -1;
-            for (int lag = 40; lag <= 220; lag++) { // 73–400 Hz
-                double corr = 0, e1 = 0, e2 = 0;
-                for (int i = 0; i + lag < frame; i++) {
-                    corr += (double) x[off + i] * x[off + i + lag];
-                    e1 += (double) x[off + i] * x[off + i];
-                    e2 += (double) x[off + i + lag] * x[off + i + lag];
-                }
-                double norm = corr / Math.sqrt(e1 * e2 + 1);
-                if (norm > best) { best = norm; bestLag = lag; }
-            }
-            if (bestLag > 0 && best > 0.55) {
-                // Chống lỗi bội chu kỳ (đo thấp giả, nữ thành nam):
-                // nếu lag/3 hoặc lag/2 cũng tương quan gần bằng thì lấy chu kỳ ngắn hơn.
-                for (int div = 3; div >= 2; div--) {
-                    int sub = bestLag / div;
-                    if (sub < 40) continue;
-                    double corr = 0, e1 = 0, e2 = 0;
-                    for (int i = 0; i + sub < frame; i++) {
-                        corr += (double) x[off + i] * x[off + i + sub];
-                        e1 += (double) x[off + i] * x[off + i];
-                        e2 += (double) x[off + i + sub] * x[off + i + sub];
-                    }
-                    if (corr / Math.sqrt(e1 * e2 + 1) > best * 0.94) { bestLag = sub; break; }
-                }
-                pitches.add(16000.0 / bestLag);
-            }
-        }
-        if (pitches.size() < 4) { speakerPitchHz = 0; return ""; }
-        java.util.Collections.sort(pitches);
-        double median = pitches.get(pitches.size() / 2);
-        speakerPitchHz = median;
-        Log.i(TAG, "Cao độ giọng người gọi: " + Math.round(median) + " Hz (" + pitches.size() + " khung)");
-        if (median >= 300) return "bạn nhỏ";
-        if (median >= 172) return "chị";
-        if (median <= 162) return "anh";
-        return "";
+        int rate = CaptureChecks.pcmRateForPitch(SAMPLE_RATE, reportedCaptureRate);
+        int maxBytes = rate * 2 * 6 / 5;
+        byte[] pcm = SpeakerPitch.ringTail(recentPcm, recentPos, recentFull, maxBytes);
+        SpeakerPitch.Estimate estimate = SpeakerPitch.classify(
+                SpeakerPitch.pcm16le(pcm, 0, pcm.length), rate);
+        speakerPitchHz = estimate.hz;
+        Log.i(TAG, "Cao độ giọng người gọi: " + Math.round(estimate.hz) + " Hz ("
+                + estimate.voicedFrames + " khung) → " + estimate.address);
+        return estimate.address;
+    }
+
+    /** Nút "nói chuyện ngay": đo lại giọng, không khôi phục cách gọi của người trước. */
+    private void startFreshTalk() {
+        String detected = detectSpeakerAddress();
+        speakerAddress = SpeakerPitch.isCertain(detected) ? detected : SpeakerPitch.UNKNOWN;
+        resumeHandle = null;
+        startSession();
     }
 
     private void onWakeWord(String heard) {
@@ -902,6 +899,7 @@ public class VoiceService extends Service {
         try {
             if (recognizer != null) recognizer.reset();
             if (confirmRecognizer != null) confirmRecognizer.reset();
+            if (bargeRecognizer != null) bargeRecognizer.reset();
         } catch (Exception e) {
             Log.w(TAG, "reset sau từ khóa", e);
         }
@@ -909,8 +907,11 @@ public class VoiceService extends Service {
     }
 
     private void handleWakeOnMain(String heard, String addr) {
-        speakerAddress = addr;
-        Log.i(TAG, "Từ khóa kích hoạt: " + heard);
+        speakerAddress = SpeakerPitch.isCertain(addr) ? addr : SpeakerPitch.UNKNOWN;
+        // Người vừa gọi có thể khác người của phiên trước. Nối lại hội thoại cũ
+        // giữ cách gọi "anh". Mỗi lần gọi tên là một phiên mới.
+        resumeHandle = null;
+        Log.i(TAG, "Từ khóa kích hoạt: " + heard + " → " + speakerAddress);
         if (state == State.REMINDING && currentReminder != null) {
             // Giữ lịch (hoãn 5 phút), không tính là đã xong, rồi vào trò chuyện.
             long id = currentReminder.id;
@@ -1001,6 +1002,13 @@ public class VoiceService extends Service {
         requestConversationFocus();
         final String url = base + "/api/token";
         final String handle = resumeHandle;
+        connectingIsResume = handle != null && !handle.isEmpty();
+        if (!connectingIsResume) {
+            storyMode = false;
+            storyHalted = false;
+            haltNoticeSent = false;
+            storyContinuations = 0;
+        }
         main.postDelayed(() -> {
             if (gen == sessionGen && state == State.CONNECTING && !setupComplete) {
                 Log.w(TAG, "Hết thời gian chờ nối phiên");
@@ -1190,31 +1198,17 @@ public class VoiceService extends Service {
             if (msg.has("setupComplete")) {
                 if (state == State.STOPPED || state == State.REMINDING) return;
                 reconnectAttempts = 0;
-                setupComplete = true;
-                state = State.SESSION;
-                lastActivity = System.currentTimeMillis();
-                startPlayback();
-                setStatus("Đang trò chuyện…");
-                String addr = speakerAddress;
-                if (speakerPitchHz > 0) {
-                    setStatus("Nghe giọng " + Math.round(speakerPitchHz) + " Hz → gọi “"
-                            + (addr.isEmpty() ? "anh (mặc định)" : addr) + "”");
-                }
-                String greetText;
-                if ("chị".equals(addr)) {
-                    greetText = "(Hệ thống đo cao độ giọng: người vừa gọi tên Ly Ly có giọng nữ. "
-                            + "Em chào chị thật ngắn gọn, ấm áp, xưng em gọi chị trong suốt cuộc trò chuyện này, không gọi tên riêng, rồi hỏi chị cần gì.)";
-                } else if ("bạn nhỏ".equals(addr)) {
-                    greetText = "(Hệ thống đo cao độ giọng: người vừa gọi tên Ly Ly có giọng trẻ em. "
-                            + "Em chào bạn nhỏ thật ngắn gọn, vui vẻ, xưng em gọi bạn nhỏ, không gọi tên riêng, rồi hỏi bạn nhỏ cần gì.)";
-                } else if ("anh".equals(addr)) {
-                    greetText = "(Hệ thống đo cao độ giọng: người vừa gọi tên Ly Ly có giọng nam. "
-                            + "Em chào anh thật ngắn gọn, ấm áp, xưng em gọi anh, không gọi tên riêng, rồi hỏi anh cần gì.)";
+                String addr = SpeakerPitch.isCertain(speakerAddress)
+                        ? speakerAddress : SpeakerPitch.UNKNOWN;
+                if (speakerPitchHz > 0 && SpeakerPitch.isCertain(addr)) {
+                    setStatus("Nghe giọng " + Math.round(speakerPitchHz) + " Hz → " + addr);
+                } else if (speakerPitchHz > 0) {
+                    setStatus("Cao độ " + Math.round(speakerPitchHz)
+                            + " Hz chưa chắc — em tự nghe, không gọi anh");
                 } else {
-                    greetText = "(Có người vừa gọi tên Ly Ly. Em chào thật ngắn gọn, ấm áp rồi hỏi cần gì. "
-                            + "Em tự nghe giọng người đối thoại: giọng nữ thì gọi chị, giọng nam thì gọi anh, "
-                            + "giọng trẻ em thì gọi bạn nhỏ; chưa rõ thì gọi anh.)";
+                    setStatus("Chưa đo được cao độ — em tự nghe giọng, không mặc định gọi anh");
                 }
+                String greetText = SpeakerHint.liveHint(addr, connectingIsResume);
                 String ctx = "";
                 try { ctx = Db.get(this).recentChatContext(); } catch (Exception ignored) { }
                 greetText += "\n(Giờ thiết bị hiện tại " + deviceNowIso()
@@ -1222,13 +1216,22 @@ public class VoiceService extends Service {
                 if (!ctx.isEmpty()) {
                     greetText += "\n(Ngữ cảnh các cuộc trò chuyện trước trong nhà, để em hiểu mạch chuyện dài "
                             + "và các ý nối tiếp như \"cái đó\", \"lúc nãy\". Chỉ dùng khi liên quan, "
-                            + "không đọc lại nguyên văn, không nhắc là em được cấp ngữ cảnh:\n" + ctx + ")";
+                            + "không đọc lại nguyên văn, không nhắc là em được cấp ngữ cảnh. "
+                            + SpeakerHint.LOG_LABEL_NOTE + "\n" + ctx + ")";
                 }
-                JSONObject greet = new JSONObject();
-                greet.put("realtimeInput", new JSONObject().put("text", greetText));
-                // Gửi trên socket vừa nhận setupComplete. Trường ws có thể chưa kịp gán.
-                WebSocket out = socket != null ? socket : ws;
-                if (out != null) out.send(greet.toString());
+                // Gửi gợi ý trước khi bật micro lên Gemini, kẻo câu đầu bị nghe khi chưa có gợi ý.
+                startPlayback();
+                try {
+                    JSONObject greet = new JSONObject();
+                    greet.put("realtimeInput", new JSONObject().put("text", greetText));
+                    WebSocket out = socket != null ? socket : ws;
+                    if (out != null) out.send(greet.toString());
+                } catch (Exception e) {
+                    Log.w(TAG, "Gửi gợi ý giọng lỗi", e);
+                }
+                lastActivity = System.currentTimeMillis();
+                setupComplete = true;
+                state = State.SESSION;
                 return;
             }
             if (msg.has("goAway")) {
@@ -1259,14 +1262,11 @@ public class VoiceService extends Service {
             JSONObject sc = msg.optJSONObject("serverContent");
             if (sc == null) return;
             if (sc.optBoolean("interrupted", false)) {
-                // Giữ suppressModelAudio nếu người dùng đang chen lời.
                 // Vọng loa trong cửa sổ chào không được xóa tiếng đang phát.
+                // Ngoài cửa sổ đó: xóa hàng đợi ngay và không kể tiếp.
                 if (AudioGate.flushOnInterrupt(suppressModelAudio,
                         System.currentTimeMillis(), bargeCooldownUntil)) {
-                    playQueue.clear();
-                    if (track != null) {
-                        try { track.pause(); track.flush(); track.play(); } catch (Exception ignored) { }
-                    }
+                    triggerBargeIn();
                 }
             }
             JSONObject modelTurn = sc.optJSONObject("modelTurn");
@@ -1290,20 +1290,23 @@ public class VoiceService extends Service {
                 userTurnText.append(t);
                 lastTranscript = "Người dùng: " + userTurnText;
                 String low = userTurnText.toString().toLowerCase(new Locale("vi", "VN"));
-                if (low.contains("tạm ngừng") || low.contains("ngừng nói")
-                        || low.contains("dừng nói") || low.contains("im lặng")) {
-                    triggerBargeIn();
-                }
-                if (low.contains("tạm biệt") || low.contains("thôi nhé")
-                        || low.contains("dừng lại") || low.contains("không cần nữa")
-                        || low.contains("ngừng kể") || low.contains("dừng kể")) {
-                    endAfterTurn = true;
-                    storyMode = false;
-                }
-                if (low.contains("kể chuyện") || low.contains("đọc truyện")
-                        || low.contains("kể một câu chuyện") || low.contains("kể tiếp câu chuyện")) {
+                boolean halt = StoryInterrupt.haltPhrase(low);
+                boolean resumeStory = StoryInterrupt.resumePhrase(low);
+                // "kể tiếp" thắng một lệnh dừng nằm cùng lượt. "kể chuyện" không được
+                // xóa lệnh dừng nếu câu đó cũng bảo dừng.
+                if (halt && !resumeStory) triggerBargeIn();
+                if (resumeStory || (!halt && (low.contains("kể chuyện") || low.contains("đọc truyện")
+                        || low.contains("kể một câu chuyện")))) {
+                    storyHalted = false;
+                    haltNoticeSent = false;
                     storyMode = true;
                     storyContinuations = 0;
+                }
+                if (low.contains("tạm biệt") || low.contains("thôi nhé")
+                        || low.contains("không cần nữa")) {
+                    endAfterTurn = true;
+                    storyMode = false;
+                    storyHalted = true;
                 }
                 main.post(() -> setStatus("Đang trò chuyện…"));
             }
@@ -1321,8 +1324,7 @@ public class VoiceService extends Service {
                 userTurnText.setLength(0);
                 modelTurnText.setLength(0);
                 if (!userSaid.isEmpty()) {
-                    String addr = "chị".equals(speakerAddress) ? "Chị" : "Anh";
-                    Db.get(this).addChat(addr, userSaid);
+                    Db.get(this).addChat(SpeakerHint.chatRole(speakerAddress), userSaid);
                 }
                 if (!modelSaid.isEmpty()) Db.get(this).addChat("Ly Ly", modelSaid);
                 String lowModel = modelSaid.toLowerCase(new Locale("vi", "VN"));
@@ -1332,17 +1334,19 @@ public class VoiceService extends Service {
                 if (storyFinished) storyMode = false;
                 if (endAfterTurn) {
                     main.postDelayed(() -> endSession("Đang nghe — anh gọi “Ly Ly” hoặc “Ly Ly ơi” nhé"), 3500);
-                } else if (storyMode && modelSaid.length() > 200 && storyContinuations < 8) {
-                    // Đang kể chuyện mà lượt nói kết thúc giữa chừng: tự nối kể tiếp
-                    // cho hết câu chuyện, không chờ người nghe nhắc.
+                } else if (storyMode && !storyHalted && modelSaid.length() > 200
+                        && storyContinuations < 8) {
+                    // Lượt nói tự hết vì dài, không phải vì người nghe ngắt.
+                    // Ngắt lời thì storyHalted chặn, chỉ kể tiếp khi họ nói "kể tiếp".
                     storyContinuations++;
                     main.postDelayed(() -> {
-                        if (state == State.SESSION && ws != null && storyMode) {
+                        if (state == State.SESSION && ws != null && storyMode && !storyHalted) {
                             try {
                                 JSONObject cont = new JSONObject();
                                 cont.put("realtimeInput", new JSONObject().put("text",
-                                        "(Tiếp tục kể ngay phần tiếp theo của câu chuyện, nối mạch tự nhiên "
-                                        + "từ chỗ vừa dừng, không tóm tắt lại, không hỏi ý kiến. "
+                                        "(Người nghe không ngắt lời. Tiếp tục kể ngay phần tiếp theo, "
+                                        + "nối mạch tự nhiên từ chỗ vừa dừng, không tóm tắt lại, không hỏi ý kiến. "
+                                        + "Nếu họ đã bảo dừng thì im và chỉ kể tiếp khi họ nói kể tiếp. "
                                         + "Kể cho đến khi hết truyện thì chốt rõ ràng là hết truyện.)"));
                                 ws.send(cont.toString());
                                 lastActivity = System.currentTimeMillis();
@@ -1366,17 +1370,88 @@ public class VoiceService extends Service {
 
     /** Dừng phát tiếng Ly Ly ngay lập tức và chuyển sang nghe người đối thoại. */
     private void triggerBargeIn() {
+        boolean telling = storyMode;
         suppressModelAudio = true;
         bargeFrames = 0;
         bargeCooldownUntil = System.currentTimeMillis() + 1500;
         storyMode = false;
+        storyHalted = true;
         playQueue.clear();
         mouthLevel = 0f;
         if (track != null) {
             try { track.pause(); track.flush(); track.play(); } catch (Exception ignored) { }
         }
+        hotBargeFrames = 0;
+        if (bargeRecognizer != null) {
+            try { bargeRecognizer.reset(); } catch (Exception ignored) { }
+        }
         Log.i(TAG, "Ngắt lời: dừng phát, chuyển sang nghe");
         main.post(() -> setStatus("Em dừng rồi, anh nói đi ạ"));
+        if (telling) sendHaltNotice();
+    }
+
+    private void sendHaltNotice() {
+        if (haltNoticeSent) return;
+        WebSocket socket = ws;
+        if (socket == null) return;
+        haltNoticeSent = true;
+        try {
+            JSONObject msg = new JSONObject();
+            msg.put("realtimeInput", new JSONObject().put("text", StoryInterrupt.HALT_NOTICE));
+            socket.send(msg.toString());
+        } catch (Exception e) {
+            haltNoticeSent = false;
+            Log.w(TAG, "Báo dừng kể lỗi", e);
+        }
+    }
+
+    /**
+     * Trong lúc loa đang phát: chỉ đưa vào Vosk những khung át vọng.
+     * Vọng loa bị thay bằng im lặng nên Ly Ly không tự nghe thấy chữ "dừng" trong truyện.
+     */
+    private void watchBargePhrase(byte[] buf, int n, boolean listen, boolean hot) {
+        if (bargeRecognizer == null) return;
+        if (!listen) {
+            if (hotBargeFrames != 0) {
+                hotBargeFrames = 0;
+                try { bargeRecognizer.reset(); } catch (Exception ignored) { }
+            }
+            return;
+        }
+        try {
+            if (!hot) {
+                byte[] quiet = new byte[n];
+                boolean endpoint = bargeRecognizer.acceptWaveForm(quiet, quiet.length);
+                if (hotBargeFrames >= 2) {
+                    String heard = extract(bargeRecognizer.getPartialResult(), "partial");
+                    if (endpoint) {
+                        String fin = extract(bargeRecognizer.getResult(), "text");
+                        if (!fin.isEmpty()) heard = fin;
+                    }
+                    if (StoryInterrupt.haltPhrase(heard)) {
+                        Log.i(TAG, "Lệnh dừng trên máy: " + heard);
+                        triggerBargeIn();
+                        return;
+                    }
+                }
+                hotBargeFrames = 0;
+                return;
+            }
+            hotBargeFrames++;
+            byte[] norm = normalizeGain(buf, n);
+            boolean endpoint = bargeRecognizer.acceptWaveForm(norm, norm.length);
+            String text = extract(bargeRecognizer.getPartialResult(), "partial");
+            if (endpoint) {
+                String fin = extract(bargeRecognizer.getResult(), "text");
+                if (!fin.isEmpty()) text = fin;
+            }
+            if (hotBargeFrames >= 2 && StoryInterrupt.haltPhrase(text)) {
+                Log.i(TAG, "Lệnh dừng trên máy: " + text);
+                triggerBargeIn();
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Nghe lệnh dừng", e);
+        }
     }
 
     private void sendAudioChunk(byte[] buf, int n) {
@@ -1392,7 +1467,7 @@ public class VoiceService extends Service {
             // Vọng loa Bluetooth/mic máy nằm quanh echoBaseline nên không tự ngắt.
             if (modelSpeaking && !suppressModelAudio
                     && System.currentTimeMillis() > bargeCooldownUntil) {
-                double bargeThreshold = Math.max(3000.0, echoBaseline * 2.2);
+                double bargeThreshold = AudioGate.bargeLevel(echoBaseline);
                 if (r > bargeThreshold) {
                     bargeFrames++;
                     if (bargeFrames >= 3) triggerBargeIn();
@@ -1404,6 +1479,10 @@ public class VoiceService extends Service {
                 bargeFrames = 0;
                 echoBaseline = Math.max(600.0, echoBaseline * 0.995);
             }
+            boolean listenForStop = modelSpeaking && !suppressModelAudio
+                    && System.currentTimeMillis() > bargeCooldownUntil;
+            watchBargePhrase(buf, n, listenForStop,
+                    listenForStop && r >= AudioGate.echoCut(gate, echoBaseline));
             int framesForGate = bargeFrames;
             byte[] chunk = new byte[n];
             boolean silence = AudioGate.replaceWithSilence(
@@ -1442,6 +1521,11 @@ public class VoiceService extends Service {
     private void endSession(String status) {
         sessionEndRequested = true;
         resumeHandle = null;
+        storyMode = false;
+        storyHalted = false;
+        haltNoticeSent = false;
+        storyContinuations = 0;
+        clearRecentPcm();
         reconnectAttempts = 0;
         sessionGen++;
         cleanupSession();
@@ -1779,6 +1863,7 @@ public class VoiceService extends Service {
             cleanupSession();
         }
         state = State.REMINDING;
+        clearRecentPcm();
         showFace();
         prefs.edit()
                 .remove("snooze_until_" + r.id)
@@ -2194,6 +2279,10 @@ public class VoiceService extends Service {
             if (confirmRecognizer != null) {
                 try { confirmRecognizer.close(); } catch (Exception ignored) { }
                 confirmRecognizer = null;
+            }
+            if (bargeRecognizer != null) {
+                try { bargeRecognizer.close(); } catch (Exception ignored) { }
+                bargeRecognizer = null;
             }
             if (recognizer != null) {
                 try { recognizer.close(); } catch (Exception ignored) { }

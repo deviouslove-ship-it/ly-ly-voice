@@ -16,7 +16,23 @@ public final class AudioGate {
     }
 
     public static double echoCut(double gate, double echoBaseline) {
-        return Math.max(MODEL_ECHO_FLOOR, Math.max(gate, echoBaseline * 1.8));
+        // 1.8 × baseline không kẹp sẽ leo tới ~3600 sau vài giây kể chuyện
+        // (baseline trôi theo vọng ~2000) và nuốt "tạm dừng" nói đè loa.
+        // Sàn 2600 vẫn chặn vọng M21 đo được (1200–2000).
+        double adaptive = echoBaseline * 1.8;
+        if (adaptive > 3000.0) adaptive = 3000.0;
+        return Math.max(MODEL_ECHO_FLOOR, Math.max(gate, adaptive));
+    }
+
+    /**
+     * Mức coi là người nghe nói đè loa. Bản cũ max(3000, baseline × 2.2) thành
+     * 4400 khi baseline đã bám vọng, nên ngắt lời không bao giờ đủ ngưỡng.
+     * Kẹp 3000–3400: vẫn cao hơn vọng M21 (1200–2000) để Ly Ly không tự cắt.
+     */
+    public static double bargeLevel(double echoBaseline) {
+        double level = Math.max(3000.0, echoBaseline * 1.55);
+        if (level > 3400.0) level = 3400.0;
+        return level;
     }
 
     /**

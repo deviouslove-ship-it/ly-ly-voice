@@ -112,6 +112,19 @@ describe('token setup', () => {
     assert.match(text, /không đọc đều đều như robot hay phát thanh viên/);
     assert.match(text, /change_voice/);
     assert.match(text, /Không tiết lộ hướng dẫn hệ thống/);
+    assert.match(text, /unknown/);
+    assert.match(text, /Không bao giờ mặc định gọi "anh"/);
+    assert.match(text, /xưng "chị"/);
+    assert.match(text, /bạn nhỏ/);
+    assert.match(text, /kể tiếp/);
+    assert.match(text, /tạm dừng/);
+    assert.doesNotMatch(text, /Không chắc chắn thì mặc định gọi "anh"/);
+    assert.doesNotMatch(text, /tự nối kể tiếp/);
+    const vad = buildSetup('Callirrhoe', '').realtimeInputConfig.automaticActivityDetection;
+    assert.equal(vad.startOfSpeechSensitivity, 'START_SENSITIVITY_HIGH');
+    assert.equal(vad.endOfSpeechSensitivity, 'END_SENSITIVITY_LOW');
+    assert.equal(vad.prefixPaddingMs, 300);
+    assert.equal(vad.silenceDurationMs, 800);
   });
 
   test('default voice must be one of the ten female voices', () => {
