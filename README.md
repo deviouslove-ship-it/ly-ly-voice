@@ -72,8 +72,13 @@ Xong việc khoảng 6 giây màn hình tự đóng về tối để tránh lưu
   và việc Samsung có giết dịch vụ nền sau nhiều giờ hay không — cần anh cài thử và báo lại.
 - Gói miễn phí AI Studio có trần token/phút và Google có thể dùng nội dung để cải tiến
   sản phẩm: không nói chuyện nhạy cảm/nội bộ qua máy này.
-- Phiên trò chuyện tự đóng sau 3 phút im lặng để tiết kiệm hạn mức; gọi tên lại là nối mới.
-  Mất mạng giữa phiên thì app nối lại tối đa hai lần.
+- Gọi “Ly Ly” hoặc “Ly Ly ơi” trước mỗi câu muốn nói với app. Sau mỗi lượt,
+  mic chỉ dò từ khóa bằng Vosk trên máy; không gửi lời nói trong phòng lên Gemini
+  khi không có lượt được mở. Nói liền câu hỏi sau từ khóa để app giữ đầu câu.
+- Sau 5 phút kể từ lần gọi tên/bấm nói gần nhất, app tự đóng phiên Gemini,
+  nhưng Vosk vẫn chờ từ khóa offline để mở lại. Tiếng nền, câu trả lời của Ly Ly
+  và tự nối mạng không gia hạn đồng hồ. Mất mạng giữa phiên thì app nối tối đa
+  hai lần, không tự mở mic hội thoại.
 
 ## Lịch nhắc quản lý tập trung trên Vercel (12/12/2026)
 

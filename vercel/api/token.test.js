@@ -127,6 +127,13 @@ describe('token setup', () => {
     assert.equal(vad.silenceDurationMs, 800);
   });
 
+  test('keeps quiet for background conversation without asking callers to repeat the wake word', () => {
+    const instruction = buildSetup('Callirrhoe', '').systemInstruction.parts[0].text;
+    assert.match(instruction, /Chỉ trả lời lời gọi hoặc yêu cầu rõ ràng hướng tới Ly Ly/);
+    assert.match(instruction, /nói chuyện với nhau.*em im lặng: không chen lời, không hỏi lại, không gọi công cụ/);
+    assert.match(instruction, /Không yêu cầu câu nói phải lặp tên Ly Ly nếu ứng dụng đã mở lượt nói/);
+  });
+
   test('default voice must be one of the ten female voices', () => {
     const saved = process.env.GEMINI_LIVE_VOICE;
     try {
