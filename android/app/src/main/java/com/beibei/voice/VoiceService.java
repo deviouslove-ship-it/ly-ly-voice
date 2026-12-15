@@ -544,6 +544,7 @@ public class VoiceService extends Service {
     // ---------- Khởi tạo nghe ----------
 
     private void ensureListening() {
+        holdListenLocks();
         if (shuttingDown || audioReady || audioStarting || modelLoading) return;
         if (state == State.STOPPED) {
             state = State.LOADING;
@@ -3059,6 +3060,45 @@ public class VoiceService extends Service {
         } catch (Exception ignored) { }
     }
 
+    private PowerManager.WakeLock listenWakeLock;
+    private android.net.wifi.WifiManager.WifiLock wifiLock;
+
+    /** Tắt màn hình Samsung cho CPU ngủ, luồng micro bị treo từng đợt.
+        Giữ khóa CPU + Wi-Fi suốt lúc bật nghe để gọi tên ổn định. */
+    private void holdListenLocks() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            if (pm != null) {
+                if (listenWakeLock == null) {
+                    listenWakeLock = pm.newWakeLock(
+                            PowerManager.PARTIAL_WAKE_LOCK, "beibei:listen");
+                    listenWakeLock.setReferenceCounted(false);
+                }
+                listenWakeLock.acquire(20 * 60 * 1000L);
+            }
+            android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager)
+                    getApplicationContext().getSystemService(WIFI_SERVICE);
+            if (wm != null) {
+                if (wifiLock == null) {
+                    wifiLock = wm.createWifiLock(
+                            android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY,
+                            "beibei:wifi");
+                    wifiLock.setReferenceCounted(false);
+                }
+                if (!wifiLock.isHeld()) wifiLock.acquire();
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private void releaseListenLocks() {
+        try {
+            if (listenWakeLock != null && listenWakeLock.isHeld()) listenWakeLock.release();
+        } catch (Exception ignored) { }
+        try {
+            if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
+        } catch (Exception ignored) { }
+    }
+
     private void releaseWakeLock() {
         try {
             if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
@@ -3182,6 +3222,7 @@ public class VoiceService extends Service {
     private void shutdown(String stoppedStatus) {
         if (shuttingDown) return; // ACTION_STOP and onDestroy can both arrive
         shuttingDown = true;
+        releaseListenLocks();
         audioReady = false;
         audioRunning = false;
         sessionGen++;
