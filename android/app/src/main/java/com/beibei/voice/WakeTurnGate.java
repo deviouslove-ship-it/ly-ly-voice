@@ -13,12 +13,23 @@ final class WakeTurnGate {
 
     static final long GREETING_LIMIT_MS = 10_000L;
 
+    private final long endSilenceMs;
+    private final long greetingLimitMs;
     private long greetingAt = -1;
     private boolean greetingComplete;
     private long addressedAt = -1;
     private long openedAt = -1;
     private long speechAt = -1;
     private boolean sentAudio;
+
+    WakeTurnGate() {
+        this(END_SILENCE_MS, GREETING_LIMIT_MS);
+    }
+
+    WakeTurnGate(long endSilenceMs, long greetingLimitMs) {
+        this.endSilenceMs = endSilenceMs > 0 ? endSilenceMs : END_SILENCE_MS;
+        this.greetingLimitMs = greetingLimitMs > 0 ? greetingLimitMs : GREETING_LIMIT_MS;
+    }
 
     void address(long now) {
         addressedAt = now;
@@ -54,7 +65,7 @@ final class WakeTurnGate {
             closeTurn();
             return false;
         }
-        if (playbackPending || (!greetingComplete && now - greetingAt < GREETING_LIMIT_MS)) {
+        if (playbackPending || (!greetingComplete && now - greetingAt < greetingLimitMs)) {
             return false;
         }
         return openTurn(now);
@@ -71,13 +82,21 @@ final class WakeTurnGate {
     boolean shouldCloseTurn(long now) {
         return isOpen() && (remaining(now) <= 0 || now - openedAt >= TURN_LIMIT_MS
                 || (speechAt < 0 ? now - openedAt >= START_WAIT_MS
-                                 : now - speechAt >= END_SILENCE_MS));
+                                 : now - speechAt >= endSilenceMs));
     }
 
     void recorded(long now, boolean voice) {
         if (!isOpen()) return;
         sentAudio = true;
         if (voice) speechAt = now;
+    }
+
+    /** Ghi nhận câu nói đã thu sẵn lúc kết nối, trừ ngược khoảng lặng cuối để không chờ thừa. */
+    void recordedBufferedSpeech(long now, long trailingQuietMs) {
+        if (!isOpen()) return;
+        sentAudio = true;
+        long backdated = now - Math.max(0L, trailingQuietMs);
+        speechAt = Math.max(openedAt - endSilenceMs, backdated);
     }
 
     boolean closeTurn() {

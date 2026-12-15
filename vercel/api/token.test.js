@@ -123,8 +123,8 @@ describe('token setup', () => {
     const vad = buildSetup('Callirrhoe', '').realtimeInputConfig.automaticActivityDetection;
     assert.equal(vad.startOfSpeechSensitivity, 'START_SENSITIVITY_HIGH');
     assert.equal(vad.endOfSpeechSensitivity, 'END_SENSITIVITY_LOW');
-    assert.equal(vad.prefixPaddingMs, 300);
-    assert.equal(vad.silenceDurationMs, 800);
+    assert.equal(vad.prefixPaddingMs, 250);
+    assert.equal(vad.silenceDurationMs, 550);
   });
 
   test('keeps quiet for background conversation without asking callers to repeat the wake word', () => {

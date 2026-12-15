@@ -99,16 +99,15 @@ export function buildSetup(voice, resumeHandle) {
     outputAudioTranscription: {},
     sessionResumption: resumeHandle ? { handle: resumeHandle } : {},
     contextWindowCompression: { slidingWindow: { targetTokens: 32000 }, triggerTokens: 48000 },
-    // Tiếng dưới sàn vọng đã bị app thay bằng im lặng trước khi gửi, nên bắt đầu
-    // nói để nhạy: cụm ngắn "tạm dừng" không bị bỏ qua. Kết thúc nói vẫn thấp
-    // để không cắt câu hỏi của người nghe.
+    // Tiếng dưới sàn vọng và khoảng lặng cuối câu đã được app lọc thành im lặng sạch,
+    // nên bắt đầu nói nhạy và silenceDurationMs ngắn (550ms) giúp giảm rõ độ trễ phản hồi.
     realtimeInputConfig: {
       automaticActivityDetection: {
         disabled: false,
         startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
         endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
-        prefixPaddingMs: 300,
-        silenceDurationMs: 800,
+        prefixPaddingMs: 250,
+        silenceDurationMs: 550,
       },
     },
     tools: [{
@@ -252,6 +251,7 @@ export default async function handler(req, res) {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10000),
     });
   } catch (e) {
     logUpstreamFailure('token', 0, e instanceof Error ? e.message : '');

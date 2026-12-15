@@ -72,13 +72,21 @@ public class Db extends SQLiteOpenHelper {
         public long id; public String person, type, content, embedding;
     }
 
+    public boolean hasMemoryExternalId(String externalId) {
+        if (externalId == null || externalId.isEmpty()) return false;
+        Cursor c = getReadableDatabase().query("memories", new String[]{"id"},
+                "external_id=?", new String[]{externalId}, null, null, null);
+        try {
+            return c.moveToFirst();
+        } finally {
+            c.close();
+        }
+    }
+
     public long addMemory(String person, String type, String content,
                           String embedding, String source, String externalId) {
-        if (externalId != null) {
-            Cursor c = getReadableDatabase().query("memories", new String[]{"id"},
-                    "external_id=?", new String[]{externalId}, null, null, null);
-            boolean exists = c.moveToFirst(); c.close();
-            if (exists) return -1;
+        if (externalId != null && hasMemoryExternalId(externalId)) {
+            return -1;
         }
         ContentValues v = new ContentValues();
         v.put("person", person); v.put("type", type); v.put("content", content);

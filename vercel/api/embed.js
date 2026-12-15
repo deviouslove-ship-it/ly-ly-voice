@@ -20,7 +20,8 @@ export default async function handler(req, res) {
         body: JSON.stringify({
           content: { parts: [{ text: text.slice(0, 2000) }] },
           outputDimensionality: 768,
-        }) });
+        }),
+        signal: AbortSignal.timeout(8000) });
   } catch (e) {
     logUpstreamFailure('embed', 0, e instanceof Error ? e.message : '');
     return res.status(502).json({ error: 'embed_failed' });

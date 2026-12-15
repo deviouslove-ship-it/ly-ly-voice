@@ -43,26 +43,23 @@ public final class SpeakerHint {
         sb.append("Gợi ý giọng đo bằng cao độ: ").append(group).append(". ");
         switch (group) {
             case SpeakerPitch.ANH:
-                sb.append("Giọng nam trưởng thành: chào anh thật ngắn, ấm, xưng em gọi anh, ");
-                sb.append("không gọi tên riêng, rồi hỏi anh cần gì. ");
+                sb.append("Giọng nam trưởng thành: xưng em gọi anh, không gọi tên riêng. ");
                 sb.append("Nếu nghe rõ giọng cao trẻ em thì gọi bé hoặc bạn nhỏ và xưng chị, không giữ anh.");
                 break;
             case SpeakerPitch.CHI:
-                sb.append("Giọng nữ trưởng thành: chào chị thật ngắn, ấm, xưng em gọi chị, ");
-                sb.append("không gọi tên riêng, rồi hỏi chị cần gì. ");
+                sb.append("Giọng nữ trưởng thành: xưng em gọi chị, không gọi tên riêng. ");
                 sb.append("Nếu nghe rõ giọng cao trẻ em thì gọi bé hoặc bạn nhỏ và xưng chị.");
                 break;
             case SpeakerPitch.BAN_NHO:
-                sb.append("Giọng trẻ em: chào bé thật ngắn, vui, gọi bé hoặc bạn nhỏ, ");
-                sb.append("xưng chị, không xưng em, không gọi tên riêng, rồi hỏi bé cần gì. ");
-                sb.append("Không gọi bé là anh.");
+                sb.append("Giọng trẻ em: gọi bé hoặc bạn nhỏ, xưng chị, không xưng em, ");
+                sb.append("không gọi tên riêng. Không gọi bé là anh.");
                 break;
             default:
                 sb.append("Máy chưa đo chắc. Em tự nghe giọng: nam trưởng thành thì gọi anh và xưng em; ");
                 sb.append("nữ trưởng thành thì gọi chị và xưng em; ");
                 sb.append("giọng cao trẻ em thì gọi bé hoặc bạn nhỏ và xưng chị. ");
-                sb.append("Nếu nghe vẫn chưa chắc, chào mà không dùng anh, chị hay bé, ");
-                sb.append("hoặc hỏi một câu ngắn xem nên gọi thế nào. Không mặc định gọi anh.");
+                sb.append("Nếu nghe vẫn chưa chắc thì chưa dùng anh, chị hay bé. ");
+                sb.append("Không mặc định gọi anh.");
                 break;
         }
         sb.append(')');

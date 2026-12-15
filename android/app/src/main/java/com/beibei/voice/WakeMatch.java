@@ -1,5 +1,7 @@
 package com.beibei.voice;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -62,6 +64,34 @@ public final class WakeMatch {
         Matcher tm = TEXT_FIELD.matcher(json);
         String text = tm.find() ? tm.group(1) : "";
         return accept(text, false, minWordConfidence(json));
+    }
+
+    /**
+     * Lấy tất cả chuỗi text từ kết quả cuối của Vosk, hỗ trợ cả định dạng n-best
+     * ("alternatives") lẫn định dạng phẳng ("text") và sửa lỗi dấu phẩy thập phân.
+     */
+    public static List<String> extractTexts(String resultJson) {
+        List<String> out = new ArrayList<>();
+        if (resultJson == null || resultJson.isEmpty()) return out;
+        String json = repairDecimalCommas(resultJson);
+        if (json.contains("\"alternatives\"")) {
+            String flat = stripObjectsWithoutText(json);
+            Matcher blocks = FLAT_OBJECT.matcher(flat);
+            while (blocks.find()) {
+                Matcher tm = TEXT_FIELD.matcher(blocks.group());
+                if (tm.find()) {
+                    String t = normalize(tm.group(1));
+                    if (!t.isEmpty() && !out.contains(t)) out.add(t);
+                }
+            }
+            if (!out.isEmpty()) return out;
+        }
+        Matcher tm = TEXT_FIELD.matcher(json);
+        if (tm.find()) {
+            String t = normalize(tm.group(1));
+            if (!t.isEmpty()) out.add(t);
+        }
+        return out;
     }
 
     /** Bỏ object con (thời điểm từng từ) để object phương án còn phẳng. */

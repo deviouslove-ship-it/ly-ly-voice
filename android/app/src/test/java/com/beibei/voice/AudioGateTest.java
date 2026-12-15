@@ -59,4 +59,21 @@ public class AudioGateTest {
         assertTrue(AudioGate.noiseGate(100) < 260);
         assertTrue(AudioGate.echoCut(AudioGate.noiseGate(100), 1200) >= 2600);
     }
+
+    @Test public void ambientNoiseFloorAdaptsBothWaysAndLiveGainLiftsFarFieldVoice() {
+        double floor = 120.0;
+        for (int i = 0; i < 200; i++) floor = AudioGate.adaptAmbientNoiseFloor(floor, 280.0);
+        assertTrue("Noisy room floor should rise above 220", floor > 220.0);
+        double steady = floor;
+        assertTrue("Loud speech burst should not inflate floor",
+                AudioGate.adaptAmbientNoiseFloor(steady, 2000.0) == steady);
+        for (int i = 0; i < 200; i++) floor = AudioGate.adaptAmbientNoiseFloor(floor, 40.0);
+        assertTrue("Quiet room floor should drop below 70", floor < 70.0);
+        assertTrue("Far-field voice 145 RMS passes liveSpeechGate in quiet room",
+                145.0 >= AudioGate.liveSpeechGate(floor));
+        assertTrue("liveGain boosts distant speech above floor",
+                AudioGate.liveGain(160.0, floor) > 2.0);
+        assertTrue("liveGain does not boost pure room noise",
+                AudioGate.liveGain(80.0, floor) == 1.0);
+    }
 }

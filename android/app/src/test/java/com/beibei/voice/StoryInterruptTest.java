@@ -56,4 +56,13 @@ public class StoryInterruptTest {
         assertFalse(StoryInterrupt.endPhrase("kể chuyện tạm biệt mùa hè"));
         assertTrue(StoryInterrupt.endPhrase("Ly Ly ơi, tạm biệt em nhé"));
     }
+
+    @Test
+    public void naturalVietnameseStoryStartAndStopPhrasesMatch() {
+        assertTrue(StoryInterrupt.startPhrase("Hãy kể chuyện Tấm Cám"));
+        assertTrue(StoryInterrupt.startPhrase("Ly Ly ơi, kể cho bé nghe một câu chuyện"));
+        assertTrue(StoryInterrupt.haltPhrase("dừng lại đi em ơi"));
+        assertTrue(StoryInterrupt.haltPhrase("thôi không nghe nữa"));
+        assertFalse(StoryInterrupt.haltPhrase("đừng dừng"));
+    }
 }

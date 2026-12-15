@@ -15,9 +15,44 @@ public final class AudioGate {
         return Math.max(170.0, noiseFloor * 2.1);
     }
 
+    /**
+     * Ngưỡng tiếng nói khi lượt trò chuyện đã mở sau từ khóa.
+     * Thấp hơn nhẹ so với ngưỡng nền chung để không nuốt giọng nói ở xa (140–170 RMS)
+     * mà Vosk đã nghe được qua wakeGain.
+     */
+    public static double liveSpeechGate(double noiseFloor) {
+        return Math.max(135.0, noiseFloor * 1.9);
+    }
+
+    /**
+     * Hiệu chuẩn nền nhiễu phòng khi đang rảnh (WAKE / SESSION chờ) để phòng có quạt/TV
+     * không làm kẹt noiseFloor ở 120 và không khiến mic treo đủ 20 giây.
+     */
+    public static double adaptAmbientNoiseFloor(double currentFloor, double rms) {
+        double floor = Math.max(30.0, Math.min(600.0, currentFloor));
+        double sample = Math.max(0.0, rms);
+        if (sample < floor) {
+            return Math.max(30.0, floor * 0.95 + sample * 0.05);
+        }
+        if (sample < 900.0) {
+            return Math.min(600.0, floor * 0.992 + sample * 0.008);
+        }
+        return floor;
+    }
+
     /** Gain for recognizer only. Do not amplify very low-level room noise. */
     static double wakeGain(double rms) {
         return rms >= 140.0 ? Math.max(0.5, Math.min(3.5, 2600.0 / rms)) : 1.0;
+    }
+
+    /**
+     * Khuếch đại nhẹ giọng nói ở xa khi gửi lên Gemini Live, chỉ nâng khi tín hiệu
+     * thực sự vượt nền phòng để tránh đẩy tạp âm.
+     */
+    public static double liveGain(double rms, double noiseFloor) {
+        double threshold = Math.max(120.0, noiseFloor * 1.6);
+        if (rms < threshold) return 1.0;
+        return Math.max(0.6, Math.min(2.8, 1800.0 / rms));
     }
 
     public static double echoCut(double gate, double echoBaseline) {

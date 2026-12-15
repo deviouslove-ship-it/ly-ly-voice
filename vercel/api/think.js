@@ -5,7 +5,7 @@ import { logUpstreamFailure, readJsonBody } from './_safe.js';
 // Hydrogen cho câu thật khó (20 lượt/ngày), kèm tìm kiếm Google khi cần tin mới.
 const MODELS = { lite: 'gemini-3.5-flash-lite', hard: 'gemini-4-hydrogen' };
 
-async function ask(model, question, search) {
+async function ask(model, question, search, timeoutMs) {
   const body = {
     contents: [{ role: 'user', parts: [{ text:
       `Bây giờ là ${VN_TIME()} (GMT+7, Việt Nam). Trả lời bằng tiếng Việt, `
@@ -20,7 +20,8 @@ async function ask(model, question, search) {
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
       { method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
-        body: JSON.stringify(body) });
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs) });
   } catch (e) {
     const err = new Error('upstream_unreachable');
     err.status = 0;
@@ -44,9 +45,9 @@ async function ask(model, question, search) {
     .map(p => p.text).join('').trim();
 }
 
-async function attempt(model, question, search) {
+async function attempt(model, question, search, timeoutMs) {
   try {
-    const text = await ask(model, question, search);
+    const text = await ask(model, question, search, timeoutMs);
     return { ok: true, text };
   } catch (e) {
     logUpstreamFailure('think', e.status || 0, e.detail || '');
@@ -69,14 +70,14 @@ export default async function handler(req, res) {
   const q = question.slice(0, 4000);
   const wantHard = !!hard;
   const primary = wantHard ? MODELS.hard : MODELS.lite;
-  const first = await attempt(primary, q, !!search);
+  const first = await attempt(primary, q, !!search, wantHard ? 15000 : 12000);
   if (first.ok && first.text) {
     return res.status(200).json({ ok: true, model: primary, text: first.text });
   }
-  // Hydrogen lỗi bất kỳ status (404 model, 429, 503, …) hoặc trả text rỗng
+  // Hydrogen lỗi bất kỳ status (404 model, 429, 503, timeout, …) hoặc trả text rỗng
   // thì hạ xuống Flash-Lite. Text rỗng sau đó là lỗi, để Ly Ly nói thay vì im.
   if (wantHard) {
-    const second = await attempt(MODELS.lite, q, !!search);
+    const second = await attempt(MODELS.lite, q, !!search, 12000);
     if (second.ok && second.text) {
       return res.status(200).json({
         ok: true, model: MODELS.lite, fallback: true, text: second.text,

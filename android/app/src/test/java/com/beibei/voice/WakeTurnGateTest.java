@@ -88,4 +88,16 @@ public class WakeTurnGateTest {
         assertFalse(gate.openAfterGreeting(301000, false));
         assertFalse(gate.isOpen());
     }
+
+    @Test public void bufferedSpeechBackdatesTrailingSilenceAndCustomLimitsApply() {
+        WakeTurnGate gate = new WakeTurnGate(1800, 4500);
+        gate.address(1000);
+        gate.awaitGreeting(1000);
+        assertFalse(gate.openAfterGreeting(5499, false));
+        assertTrue(gate.openAfterGreeting(5500, false));
+
+        gate.recordedBufferedSpeech(6000, 1200);
+        assertFalse(gate.shouldCloseTurn(6599));
+        assertTrue(gate.shouldCloseTurn(6600));
+    }
 }

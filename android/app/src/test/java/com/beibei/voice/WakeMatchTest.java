@@ -52,4 +52,17 @@ public class WakeMatchTest {
         assertTrue(WakeMatch.acceptResultJson(
                 "{\"alternatives\" : [{ \"confidence\" : 361,78, \"text\" : \"ly ly\" }]}"));
     }
+
+    @Test
+    public void extractTextsHandlesNBestAlternativesAndFlatJson() {
+        java.util.List<String> nbest = WakeMatch.extractTexts(
+                "{\"alternatives\":[{\"confidence\":12,5,\"text\":\"ừ [unk]\"},{\"confidence\":9,1,\"text\":\"rồi\"}]}");
+        org.junit.Assert.assertEquals(2, nbest.size());
+        org.junit.Assert.assertEquals("ừ", nbest.get(0));
+        org.junit.Assert.assertEquals("rồi", nbest.get(1));
+
+        java.util.List<String> flat = WakeMatch.extractTexts("{\"text\":\"biết rồi\"}");
+        org.junit.Assert.assertEquals(1, flat.size());
+        org.junit.Assert.assertEquals("biết rồi", flat.get(0));
+    }
 }

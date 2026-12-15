@@ -7,18 +7,19 @@ import java.util.regex.Pattern;
 /** Lệnh theo toàn câu, không kích hoạt vì một từ nằm giữa lời hỏi. */
 public final class StoryInterrupt {
     private static final String WAKE = "(?:lyly|lili|(?:ly|li|lý|lì|lỵ)\\s+(?:ly|li|lý|lì|lỵ))(?:\\s+(?:ơi|oi))?";
-    private static final String PREFIX = "(?:(?:" + WAKE + ")\\s+)?(?:(?:xin|em|chị)\\s+)?";
-    private static final String SUFFIX = "(?:\\s+(?:đi|nhé|nè|nào|ạ|giúp anh|giúp em))?";
+    private static final String PREFIX = "(?:(?:" + WAKE + ")\\s+)?(?:(?:xin|hãy|em|chị|ơi)\\s+)*";
+    private static final String SUFFIX = "(?:\\s+(?:đi|nhé|nè|nào|ạ|em|chị|em ơi|chị ơi|giúp anh|giúp em|giúp chị)){0,2}";
     private static final Pattern STOP = Pattern.compile(PREFIX
             + "(?:tạm dừng|tạm ngừng|dừng(?: lại| kể(?: chuyện)?| nói| ngay)?"
-            + "|ngừng(?: nói| kể(?: chuyện)?| lại)?|thôi|im(?: lặng| ngay)?)" + SUFFIX);
+            + "|ngừng(?: nói| kể(?: chuyện)?| lại)?|thôi(?: không nghe nữa| không kể nữa)?|im(?: lặng| ngay)?)" + SUFFIX);
     private static final Pattern END = Pattern.compile(PREFIX
             + "(?:tạm biệt(?: em| chị| ly ly)?|kết thúc (?:cuộc )?trò chuyện"
             + "|không cần nữa)" + SUFFIX);
     private static final Pattern RESUME = Pattern.compile(PREFIX
             + "(?:thôi nhé )?kể tiếp(?: (?:câu chuyện|chuyện|truyện))?" + SUFFIX);
     private static final Pattern START = Pattern.compile(PREFIX
-            + "(?:kể chuyện|đọc truyện|kể một câu chuyện)(?: .*)?");
+            + "(?:kể(?: cho (?:anh|chị|bé|em|con|mọi người)(?: nghe)?)? (?:một )?(?:câu )?(?:chuyện|truyện)"
+            + "|kể chuyện|đọc truyện|kể một câu chuyện)(?: .*)?");
 
     private StoryInterrupt() {}
 

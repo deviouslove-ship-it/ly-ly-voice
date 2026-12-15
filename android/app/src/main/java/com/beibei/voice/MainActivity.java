@@ -582,7 +582,9 @@ public class MainActivity extends Activity {
                 selected ? ROSE : CHIP_LINE, 20));
         chip.setPadding(dp(16), dp(12), dp(16), dp(12));
         chip.setMinimumHeight(dp(64));
-        chip.addView(text(num + ". " + name + (selected ? "  ✓" : ""),
+        String label = num + ". " + name;
+        chip.setTag(label);
+        chip.addView(text(label + (selected ? "  ✓" : ""),
                 16, selected ? "#FFD9E6" : INK, true));
         chip.addView(text(desc, 14, INK_SOFT, false));
         chip.setOnClickListener(v -> {

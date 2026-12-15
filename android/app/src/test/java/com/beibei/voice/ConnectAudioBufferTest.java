@@ -52,4 +52,24 @@ public class ConnectAudioBufferTest {
         org.junit.Assert.assertArrayEquals(new byte[]{2, 0}, frames.removeFirst());
         org.junit.Assert.assertArrayEquals(new byte[]{3, 0}, frames.removeFirst());
     }
+
+    @Test public void connectFrameDropsShortTrailingOiButKeepsRealQuestionAndChunks() {
+        ConnectAudioBuffer buf = new ConnectAudioBuffer(24, 4, 8);
+        // Trailing "ơi" (4 bytes < 8) followed by 4 bytes silence is discarded.
+        assertFalse(buf.addConnectFrame(new byte[]{1, 2, 3, 4}, 4, true));
+        assertFalse(buf.addConnectFrame(new byte[]{0, 0, 0, 0}, 4, false));
+        assertTrue(buf.takeSpeech().isEmpty());
+
+        // Real question (8 bytes >= 8) followed by 6 bytes silence is kept with trailing quiet tracked.
+        assertFalse(buf.addConnectFrame(new byte[]{10, 11, 12, 13}, 4, true));
+        assertTrue(buf.addConnectFrame(new byte[]{14, 15, 16, 17}, 4, true));
+        assertTrue(buf.addConnectFrame(new byte[]{0, 0, 0, 0, 0, 0}, 6, false));
+        assertEquals(6, buf.trailingQuietBytes());
+
+        ArrayDeque<byte[]> merged = buf.takeSpeechChunked(6);
+        assertEquals(3, merged.size());
+        assertArrayEquals(new byte[]{10, 11, 12, 13, 14, 15}, merged.removeFirst());
+        assertArrayEquals(new byte[]{16, 17, 0, 0, 0, 0}, merged.removeFirst());
+        assertArrayEquals(new byte[]{0, 0}, merged.removeFirst());
+    }
 }

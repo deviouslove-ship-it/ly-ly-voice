@@ -36,12 +36,14 @@ describe('think', () => {
     const savedError = console.error;
     const logs = [];
     const calls = [];
+    const signals = [];
     process.env.GEMINI_API_KEY = API_KEY;
     process.env.DEVICE_SECRET = 'device-secret-test';
     console.error = (...args) => logs.push(args.join(' '));
     const queue = [];
-    globalThis.fetch = async (url) => {
+    globalThis.fetch = async (url, init) => {
       calls.push(String(url));
+      signals.push(init && init.signal);
       const next = queue.shift();
       if (!next) throw new Error('unexpected fetch');
       if (next.throw) throw next.throw;
@@ -70,6 +72,8 @@ describe('think', () => {
       assert.equal(res.payload.text, 'trả lời ngắn');
       assert.match(calls[0], /gemini-4-hydrogen/);
       assert.match(calls[1], /gemini-3.5-flash-lite/);
+      assert.ok(signals[0] && typeof signals[0].aborted === 'boolean');
+      assert.ok(signals[1] && typeof signals[1].aborted === 'boolean');
       const logged = logs.join('\n');
       assert.match(logged, /\[ly-ly\] think upstream status=404 message=/);
       assert.equal(logged.includes(API_KEY), false);
