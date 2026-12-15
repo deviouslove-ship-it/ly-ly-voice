@@ -11,11 +11,22 @@ final class ConnectAudioBuffer {
     private final int minSpeechBytes;
     private int bytes;
     private int speechBytes;
+    private int quietAfterSpeech;
 
     ConnectAudioBuffer(int maxBytes, int prefixBytes, int minSpeechBytes) {
         this.maxBytes = maxBytes;
         this.prefixBytes = prefixBytes;
         this.minSpeechBytes = minSpeechBytes;
+    }
+
+    boolean addAndReady(byte[] source, int length, boolean speech) {
+        if (speech) quietAfterSpeech = 0;
+        else if (speechBytes > 0) {
+            quietAfterSpeech += Math.min(source.length, length) & ~1;
+            if (quietAfterSpeech >= prefixBytes) clear();
+        }
+        add(source, length, speech);
+        return speechBytes >= minSpeechBytes;
     }
 
     void add(byte[] source, int length, boolean speech) {
@@ -42,6 +53,6 @@ final class ConnectAudioBuffer {
 
     void clear() {
         frames.clear();
-        speechBytes = bytes = 0;
+        speechBytes = bytes = quietAfterSpeech = 0;
     }
 }

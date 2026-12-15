@@ -12,7 +12,12 @@ public final class AudioGate {
     private AudioGate() {}
 
     public static double noiseGate(double noiseFloor) {
-        return Math.max(260.0, noiseFloor * 2.4);
+        return Math.max(170.0, noiseFloor * 2.1);
+    }
+
+    /** Gain for recognizer only. Do not amplify very low-level room noise. */
+    static double wakeGain(double rms) {
+        return rms >= 140.0 ? Math.max(0.5, Math.min(3.5, 2600.0 / rms)) : 1.0;
     }
 
     public static double echoCut(double gate, double echoBaseline) {

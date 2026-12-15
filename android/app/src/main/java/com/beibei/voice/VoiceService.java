@@ -190,10 +190,9 @@ public class VoiceService extends Service {
 
     /** Trí nhớ bổ sung anh dặn Bei Bei ghi trên Vercel, đồng bộ về máy. */
     private void syncMemorySeed() {
-        String base = prefs.getString("vercel_url", "").trim();
+        String base = ServerAddress.resolve(prefs.getString("vercel_url", ""));
         String secret = prefs.getString("device_secret", "").trim();
-        if (base.isEmpty() || secret.isEmpty()) return;
-        if (base.endsWith("/")) base = base.substring(0, base.length() - 1);
+        if (secret.isEmpty()) return;
         final String url = base + "/api/memory-seed";
         new Thread(() -> {
             try {
@@ -231,10 +230,9 @@ public class VoiceService extends Service {
 
     /** Lịch nhắc quản lý trên Vercel; máy tự đồng bộ, anh không cần vào app đặt lịch. */
     private void syncRemindersFromVercel() {
-        String base = prefs.getString("vercel_url", "").trim();
+        String base = ServerAddress.resolve(prefs.getString("vercel_url", ""));
         String secret = prefs.getString("device_secret", "").trim();
-        if (base.isEmpty() || secret.isEmpty()) return;
-        if (base.endsWith("/")) base = base.substring(0, base.length() - 1);
+        if (secret.isEmpty()) return;
         final String url = base + "/api/reminders";
         new Thread(() -> {
             try {
@@ -718,7 +716,7 @@ public class VoiceService extends Service {
     }
 
     private void audioLoop() {
-        short[] samples = new short[SAMPLE_RATE / 10];
+        short[] samples = new short[SAMPLE_RATE / 50];
         byte[] buf = new byte[samples.length * 2];
         while (audioRunning) {
             if (resetRecognizers) {
@@ -739,10 +737,7 @@ public class VoiceService extends Service {
             }
             int n;
             try {
-                State captureState = state;
-                int sampleCount = wakePending || captureState == State.CONNECTING || captureState == State.SESSION
-                        ? SAMPLE_RATE / 50 : samples.length;
-                int read = rec.read(samples, 0, sampleCount, AudioRecord.READ_BLOCKING);
+                int read = rec.read(samples, 0, samples.length, AudioRecord.READ_BLOCKING);
                 n = read <= 0 ? read : read * 2;
                 for (int i = 0; i < read; i++) {
                     buf[2 * i] = (byte) samples[i];
@@ -767,7 +762,7 @@ public class VoiceService extends Service {
                 synchronized (connectAudioLock) {
                     if (state == State.CONNECTING || wakePending) {
                         if (!ttsSpeaking && (wakePending || firstAddressedTurn)) {
-                            connectAudio.add(buf, n, rms(buf, n) >= 350);
+                            connectAudio.add(buf, n, rms(buf, n) >= AudioGate.noiseGate(100.0));
                         }
                         continue;
                     }
@@ -814,8 +809,7 @@ public class VoiceService extends Service {
     /** Khuếch đại thích ứng: giọng ở xa nhỏ thì nâng lên, giọng gần to thì hạ xuống, tránh vỡ tiếng. */
     private byte[] normalizeGain(byte[] buf, int n) {
         double r = rms(buf, n);
-        double target = 2600.0;
-        double want = r > 400 ? Math.max(0.5, Math.min(2.5, target / r)) : 1.0;
+        double want = AudioGate.wakeGain(r);
         smoothGain += (want - smoothGain) * 0.25;
         if (Math.abs(smoothGain - 1.0) < 0.05) {
             byte[] copy = new byte[n];
@@ -916,6 +910,7 @@ public class VoiceService extends Service {
                 long now = SystemClock.elapsedRealtime();
                 wakeTurn.address(now);
                 wakeTurn.openTurn(now);
+                liveOnset.clear();
             }
             try { if (recognizer != null) recognizer.reset(); } catch (Exception ignored) { }
             main.removeCallbacks(sleepWhenIdle);
@@ -1028,14 +1023,13 @@ public class VoiceService extends Service {
     private void startSession(boolean addressed) {
         if (state == State.REMINDING || state == State.CONNECTING
                 || state == State.SESSION || state == State.STOPPED) return;
-        String base = prefs.getString("vercel_url", "").trim();
+        String base = ServerAddress.resolve(prefs.getString("vercel_url", ""));
         String secret = prefs.getString("device_secret", "").trim();
-        if (base.isEmpty() || secret.isEmpty()) {
-            setStatus("Chưa nhập địa chỉ Vercel / mật khẩu ghép nối trong app");
-            speak("Anh ơi, em chưa được cấu hình địa chỉ máy chủ. Anh mở app nhập giúp em nhé.", "info");
+        if (secret.isEmpty()) {
+            setStatus("Chưa nhập mật khẩu ghép nối trong app");
+            speak("Anh ơi, em chưa được cấu hình địa chỉ máy chủ. Anh mở app nhập mật khẩu ghép nối giúp em nhé.", "info");
             return;
         }
-        if (base.endsWith("/")) base = base.substring(0, base.length() - 1);
         synchronized (wakeTurn) {
             long now = SystemClock.elapsedRealtime();
             if (addressed) wakeTurn.address(now);
@@ -1298,11 +1292,13 @@ public class VoiceService extends Service {
                                         main.post(() -> failAndMaybeReconnect(gen, out, true));
                                         return;
                                     }
-                                    wakeTurn.recorded(now, rms(frame, frame.length) >= 350);
+                                    wakeTurn.recorded(now, rms(frame, frame.length) >= AudioGate.noiseGate(100.0));
                                 }
                             } else if (!connectingIsResume) {
+                                wakeTurn.awaitGreeting(now);
                                 JSONObject greet = new JSONObject();
-                                greet.put("realtimeInput", new JSONObject().put("text", greetText));
+                                greet.put("realtimeInput", new JSONObject().put("text", greetText
+                                        + "\nChỉ đáp một tiếng Dạ ngắn, rồi đợi câu tiếp theo."));
                                 if (!out.send(greet.toString())) {
                                     main.post(() -> failAndMaybeReconnect(gen, out, true));
                                     return;
@@ -1361,7 +1357,10 @@ public class VoiceService extends Service {
                         if (inline != null && inline.has("data")) {
                             if (suppressModelAudio) continue;
                             byte[] pcm = Base64.decode(inline.getString("data"), Base64.DEFAULT);
-                            playQueue.offer(pcm);
+                            synchronized (playbackQueueLock) {
+                                playQueue.offer(pcm);
+                                playbackQueueLock.notifyAll();
+                            }
                         }
                     }
                 }
@@ -1380,6 +1379,9 @@ public class VoiceService extends Service {
                 main.post(() -> setStatus("Đang trò chuyện…"));
             }
             if (sc.optBoolean("turnComplete", false)) {
+                synchronized (wakeTurn) {
+                    if (gen == sessionGen) wakeTurn.finishGreeting();
+                }
                 suppressModelAudio = false;
                 String userSaid = userTurnText.toString().trim();
                 String modelSaid = modelTurnText.toString().trim();
@@ -1442,6 +1444,25 @@ public class VoiceService extends Service {
     }
 
     private volatile long lastPlaybackAt = 0;
+    private volatile long playbackFramesWritten;
+    private volatile boolean playbackWriting;
+    private final Object playbackQueueLock = new Object();
+    private final ConnectAudioBuffer liveOnset = new ConnectAudioBuffer(
+            SAMPLE_RATE * 2 * 320 / 1000, SAMPLE_RATE * 2 * 150 / 1000,
+            SAMPLE_RATE * 2 * 40 / 1000);
+
+    private boolean playbackPending() {
+        AudioTrack output = track;
+        synchronized (playbackQueueLock) {
+            if (playbackWriting || !playQueue.isEmpty()) return true;
+        }
+        if (output == null || System.currentTimeMillis() - lastPlaybackAt > 650) return false;
+        try {
+            return Integer.toUnsignedLong(output.getPlaybackHeadPosition()) < playbackFramesWritten;
+        } catch (IllegalStateException ex) {
+            return false;
+        }
+    }
     private double noiseFloor = 120.0;
     // Ngắt lời: mức vọng loa đo thích ứng + đếm khung tiếng người chen vào.
     private double echoBaseline = 800.0;
@@ -1507,8 +1528,22 @@ public class VoiceService extends Service {
             long now = SystemClock.elapsedRealtime();
             if (wakeTurn.shouldCloseTurn(now)) {
                 closeLiveMic();
+                liveOnset.clear();
                 resetRecognizers = true;
                 return;
+            }
+            if (wakeTurn.isAwaitingGreeting()) {
+                if (wakeTurn.openAfterGreeting(now, playbackPending())) {
+                    liveOnset.clear();
+                    // Playback head has reached the end; do not apply the old post-playback
+                    // suppression window to the user's first word after "Dạ".
+                    lastPlaybackAt = 0;
+                    main.post(() -> {
+                        if (state == State.SESSION) setStatus("Em nghe đây");
+                    });
+                } else {
+                    return;
+                }
             }
             waiting = !wakeTurn.isOpen();
             if (!waiting) {
@@ -1550,6 +1585,7 @@ public class VoiceService extends Service {
             echoSamples = 0;
             echoBaseline = 800.0;
             noiseFloor = 120.0;
+            liveOnset.clear();
         }
         try {
             double r = rms(buf, n);
@@ -1594,7 +1630,25 @@ public class VoiceService extends Service {
             // Đừng gửi lại một phần onset trước khi đã xác nhận; sẽ phát lại theo thứ tự.
             boolean silence = bargeOnsetBytes > 0 || AudioGate.replaceWithSilence(
                     modelSpeaking, suppressModelAudio, 0, r, echoBaseline, gate);
-            byte[] chunk = silence ? new byte[n] : java.util.Arrays.copyOf(buf, n);
+            if (!wakeTurn.hasSentAudio()) {
+                if (overPlayback) {
+                    liveOnset.clear();
+                    return;
+                }
+                if (liveOnset.addAndReady(buf, n, !silence)) {
+                    ArrayDeque<byte[]> onset = liveOnset.takeSpeech();
+                    while (!onset.isEmpty()) {
+                        if (!sendPcm(socket, onset.removeFirst())) {
+                            main.post(() -> failAndMaybeReconnect(gen, socket, true));
+                            return;
+                        }
+                    }
+                    wakeTurn.recorded(SystemClock.elapsedRealtime(), true);
+                }
+                return;
+            }
+            // Preserve soft syllables and consonants inside the already addressed turn.
+            byte[] chunk = silence && overPlayback ? new byte[n] : java.util.Arrays.copyOf(buf, n);
             if (sendPcm(socket, chunk)) wakeTurn.recorded(SystemClock.elapsedRealtime(), !silence);
             else main.post(() -> failAndMaybeReconnect(gen, socket, true));
         } catch (Exception e) {
@@ -1662,6 +1716,7 @@ public class VoiceService extends Service {
         setupComplete = false;
         synchronized (wakeTurn) {
             wakeTurn.closeTurn();
+            liveOnset.clear();
             firstAddressedTurn = false;
         }
         WebSocket old = ws;
@@ -1677,6 +1732,8 @@ public class VoiceService extends Service {
         stopPlayback();
         suppressModelAudio = false;
         lastPlaybackAt = 0;
+        playbackFramesWritten = 0;
+        playbackWriting = false;
         bargeCooldownUntil = System.currentTimeMillis() + BARGE_GUARD_MS;
         pinLoudspeaker();
         int bufSize = AudioTrack.getMinBufferSize(24000,
@@ -1701,14 +1758,21 @@ public class VoiceService extends Service {
         playThread = new Thread(() -> {
             while (playing) {
                 try {
-                    byte[] pcm = playQueue.poll(200, TimeUnit.MILLISECONDS);
-                    if (pcm != null && track != null) {
+                    byte[] pcm;
+                    synchronized (playbackQueueLock) {
+                        if (playing && playQueue.isEmpty()) playbackQueueLock.wait(200);
+                        pcm = playQueue.poll();
+                        playbackWriting = pcm != null;
+                    }
+                    if (pcm == null) continue;
+                    if (track != null) {
                         mouthLevel = (float) Math.min(1.0, rms(pcm, pcm.length) / 9000.0);
                         int slice = 960; // 20ms ở 24kHz mono 16-bit
                         for (int off = 0; off < pcm.length && playing
                                 && !suppressModelAudio; off += slice) {
                             lastPlaybackAt = System.currentTimeMillis();
-                            track.write(pcm, off, Math.min(slice, pcm.length - off));
+                            int written = track.write(pcm, off, Math.min(slice, pcm.length - off));
+                            if (written > 0) playbackFramesWritten += written / 2;
                         }
                         lastPlaybackAt = System.currentTimeMillis();
                         mouthLevel = 0f;
@@ -1717,6 +1781,8 @@ public class VoiceService extends Service {
                     if (!playing) break;
                     Log.w(TAG, "playback", e);
                     try { Thread.sleep(20); } catch (InterruptedException ie) { break; }
+                } finally {
+                    playbackWriting = false;
                 }
             }
         }, "beibei-play");
@@ -1729,6 +1795,7 @@ public class VoiceService extends Service {
         Thread worker = playThread;
         playThread = null;
         if (worker != null && worker != Thread.currentThread()) {
+            worker.interrupt();
             try { worker.join(500); } catch (InterruptedException ignored) { }
         }
         if (track != null) {
@@ -1740,9 +1807,8 @@ public class VoiceService extends Service {
     // ---------- Công cụ lịch nhắc cho Gemini gọi ----------
 
     private JSONObject postToVercel(String path, JSONObject body, int timeoutMs) throws Exception {
-        String base = prefs.getString("vercel_url", "").trim();
+        String base = ServerAddress.resolve(prefs.getString("vercel_url", ""));
         String secret = prefs.getString("device_secret", "").trim();
-        if (base.endsWith("/")) base = base.substring(0, base.length() - 1);
         okhttp3.Request req = new okhttp3.Request.Builder().url(base + path)
                 .header("x-device-secret", secret)
                 .post(okhttp3.RequestBody.create(body.toString(),

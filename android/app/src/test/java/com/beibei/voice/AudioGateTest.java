@@ -53,4 +53,10 @@ public class AudioGateTest {
         assertTrue(AudioGate.bargeCandidateLevel(2000, gate, true) > 2200);
         assertTrue(AudioGate.bargeCandidateLevel(1400, gate, true) > 2000);
     }
+    @Test public void quietVoiceGetsGainWithoutBoostingVeryQuietRoom() {
+        assertTrue(AudioGate.wakeGain(200) > 1);
+        assertTrue(AudioGate.wakeGain(110) == 1);
+        assertTrue(AudioGate.noiseGate(100) < 260);
+        assertTrue(AudioGate.echoCut(AudioGate.noiseGate(100), 1200) >= 2600);
+    }
 }

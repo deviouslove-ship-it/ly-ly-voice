@@ -15,8 +15,8 @@ APP="$ROOT/android/app/src/main"
 GRADLE_FILE="$ROOT/android/app/build.gradle"
 WORK="$ROOT/build/manual"
 # Khớp defaultConfig trong build.gradle. Nếu không đọc được thì dùng bản hiện tại.
-VERSION_CODE=21
-VERSION_NAME=2.4.3
+VERSION_CODE=22
+VERSION_NAME=2.4.4
 if [[ -f "$GRADLE_FILE" ]]; then
   parsed_code="$(sed -n "s/^[[:space:]]*versionCode[[:space:]]\+\([0-9][0-9]*\).*/\1/p" "$GRADLE_FILE" | head -n 1)"
   parsed_name="$(sed -n "s/^[[:space:]]*versionName[[:space:]]\+['\"]\([^'\"]*\)['\"].*/\1/p" "$GRADLE_FILE" | head -n 1)"

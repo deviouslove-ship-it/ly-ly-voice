@@ -11,6 +11,10 @@ final class WakeTurnGate {
     static final long TURN_LIMIT_MS = 20_000L;
     static final long END_SILENCE_MS = 1_100L;
 
+    static final long GREETING_LIMIT_MS = 10_000L;
+
+    private long greetingAt = -1;
+    private boolean greetingComplete;
     private long addressedAt = -1;
     private long openedAt = -1;
     private long speechAt = -1;
@@ -22,10 +26,42 @@ final class WakeTurnGate {
 
     boolean openTurn(long now) {
         if (remaining(now) <= 0) return false;
+        greetingAt = -1;
+        greetingComplete = false;
         openedAt = now;
         speechAt = -1;
         sentAudio = false;
         return true;
+    }
+
+    void awaitGreeting(long now) {
+        closeTurn();
+        greetingAt = now;
+    }
+
+    void finishGreeting() {
+        if (isAwaitingGreeting()) greetingComplete = true;
+    }
+
+    boolean isAwaitingGreeting() {
+        return greetingAt >= 0;
+    }
+
+    /** Start the speech window only after the acknowledgement has actually played. */
+    boolean openAfterGreeting(long now, boolean playbackPending) {
+        if (!isAwaitingGreeting()) return false;
+        if (remaining(now) == 0) {
+            closeTurn();
+            return false;
+        }
+        if (playbackPending || (!greetingComplete && now - greetingAt < GREETING_LIMIT_MS)) {
+            return false;
+        }
+        return openTurn(now);
+    }
+
+    boolean hasSentAudio() {
+        return sentAudio;
     }
 
     boolean isOpen() {
@@ -46,7 +82,8 @@ final class WakeTurnGate {
 
     boolean closeTurn() {
         boolean flush = sentAudio;
-        openedAt = speechAt = -1;
+        greetingAt = openedAt = speechAt = -1;
+        greetingComplete = false;
         sentAudio = false;
         return flush;
     }

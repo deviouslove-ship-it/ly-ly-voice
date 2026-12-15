@@ -41,4 +41,15 @@ public class ConnectAudioBufferTest {
         pending.clear();
         assertTrue(pending.takeSpeech().isEmpty());
     }
+    @Test public void isolatedClickDoesNotBlockAQuietCommandLater() {
+        ConnectAudioBuffer b = new ConnectAudioBuffer(16, 6, 4);
+        org.junit.Assert.assertFalse(b.addAndReady(new byte[]{1, 0}, 2, true));
+        org.junit.Assert.assertFalse(b.addAndReady(new byte[6], 6, false));
+        org.junit.Assert.assertFalse(b.addAndReady(new byte[]{2, 0}, 2, true));
+        org.junit.Assert.assertTrue(b.addAndReady(new byte[]{3, 0}, 2, true));
+        java.util.ArrayDeque<byte[]> frames = b.takeSpeech();
+        org.junit.Assert.assertArrayEquals(new byte[6], frames.removeFirst());
+        org.junit.Assert.assertArrayEquals(new byte[]{2, 0}, frames.removeFirst());
+        org.junit.Assert.assertArrayEquals(new byte[]{3, 0}, frames.removeFirst());
+    }
 }

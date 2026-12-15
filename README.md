@@ -17,7 +17,7 @@ Hệ chat voice AI tại nhà trên Samsung Galaxy M21 (Android 12):
 
 - `android/` — mã nguồn app (Java, Gradle; build thường ở máy có Android Studio/Gradle).
 - `build-apk.sh` — build APK thủ công bằng aapt2 + javac + d8 (máy này không chạy được
-  Gradle daemon nên dùng đường này; kết quả `build/LyLyVoice-1.5.apk`).
+  Gradle daemon nên dùng đường này; kết quả `build/LyLyVoice-<phiên-bản>.apk`).
 - `vercel/` — đầu mối cấp token: `api/token.js`, `api/health.js`, `index.html`.
 - `toolchain/`, `downloads/` — JDK 17, Android SDK 34, Gradle, model Vosk (không cần giữ
   nếu chỉ cài APK).
@@ -55,8 +55,10 @@ Xong việc khoảng 6 giây màn hình tự đóng về tối để tránh lưu
    Settings → Environment Variables đặt `GEMINI_API_KEY` (khóa vừa tạo) và `DEVICE_SECRET`
    (mật khẩu ghép nối anh tự nghĩ), áp dụng cho Production, rồi Redeploy.
    Tuỳ chọn: `GEMINI_LIVE_LANGUAGE` (mặc định `vi-VN`) để giọng nói đúng accent tiếng Việt.
-3. Cài `LyLyVoice-1.5.apk` lên M21 (cho phép cài từ nguồn này nếu máy hỏi).
-4. Mở app: nhập địa chỉ Vercel + mật khẩu ghép nối → Lưu cấu hình.
+3. Cài APK mới lên M21. Để cập nhật mà giữ dữ liệu, phải ký APK bằng cùng khóa
+   với bản đang cài; không gỡ bản cũ để vượt lỗi chữ ký.
+4. Mở app: địa chỉ mặc định là `https://ly-ly-voice.vercel.app`, vẫn dùng địa chỉ riêng nếu
+   anh đã lưu. Nhập mật khẩu ghép nối → Lưu cấu hình.
 5. Bấm lần lượt 3 nút cấp quyền: micro; không tối ưu pin; báo thức chính xác.
    Trên Samsung nên vào thêm Cài đặt → Pin → Giới hạn sử dụng nền → không bao giờ
    đưa Ly Ly Voice vào danh sách ngủ.
@@ -90,6 +92,9 @@ mất mạng vẫn nhắc đúng giờ. Trong app chỉ còn danh sách lịch x
 
 ## Kiểm tra hội thoại sau sửa lỗi
 
+- Gọi “Ly Ly”, đợi nghe hết “Dạ”, rồi nói ngay “Hãy nói chào anh” (không cần gọi lại).
+  Cửa sổ chờ bắt đầu sau khi phát hết lời đáp. Thử thêm câu “Ly Ly, hãy nói chào anh”
+  liền một mạch; lặp lại ở khoảng cách 20 cm bằng giọng tự nhiên.
 - Gọi “Ly Ly ơi, mai trời thế nào?” liền một mạch trên Wi‑Fi và thử lại khi kết nối chậm.
   App giữ tối đa 3 giây PCM trong RAM trong khi nối, ưu tiên phần đầu câu;
   nếu nhận được tiếng nói lúc đó, app gửi đoạn này trước khi mở luồng mic trực tiếp.

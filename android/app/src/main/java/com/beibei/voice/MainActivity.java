@@ -188,7 +188,7 @@ public class MainActivity extends Activity {
         LinearLayout cfgCard = card();
         cfgCard.setPadding(dp(16), dp(16), dp(16), dp(16));
         urlInput = input("Địa chỉ Vercel");
-        urlInput.setText(prefs.getString("vercel_url", ""));
+        urlInput.setText(ServerAddress.resolve(prefs.getString("vercel_url", "")));
         cfgCard.addView(urlInput);
         secretInput = input("Mật khẩu ghép nối");
         secretInput.setText(prefs.getString("device_secret", ""));

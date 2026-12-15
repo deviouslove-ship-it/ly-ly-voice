@@ -61,4 +61,31 @@ public class WakeTurnGateTest {
         assertEquals(0, gate.remaining(21000));
         assertFalse(gate.isOpen());
     }
+    @Test public void dạDoesNotConsumeTheWindowForTheFirstRequest() {
+        WakeTurnGate gate = new WakeTurnGate();
+        gate.address(1000);
+        gate.awaitGreeting(1200);
+        assertFalse(gate.isOpen());
+        assertFalse(gate.openAfterGreeting(8000, false));
+        gate.finishGreeting();
+        assertFalse(gate.openAfterGreeting(8100, true));
+        assertTrue(gate.openAfterGreeting(8400, false));
+        assertFalse(gate.shouldCloseTurn(14399));
+        gate.recorded(9000, true);
+        assertTrue(gate.shouldCloseTurn(10100));
+        assertTrue(gate.closeTurn());
+        assertFalse(gate.openAfterGreeting(10200, false));
+    }
+
+    @Test public void noGreetingPlaybackCanFallBackButCannotReopenSleepingSession() {
+        WakeTurnGate gate = new WakeTurnGate();
+        gate.address(1000);
+        gate.awaitGreeting(2000);
+        assertFalse(gate.openAfterGreeting(11999, false));
+        assertTrue(gate.openAfterGreeting(12000, false));
+        gate.awaitGreeting(300900);
+        gate.finishGreeting();
+        assertFalse(gate.openAfterGreeting(301000, false));
+        assertFalse(gate.isOpen());
+    }
 }
