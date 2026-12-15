@@ -106,3 +106,20 @@ mất mạng vẫn nhắc đúng giờ. Trong app chỉ còn danh sách lịch x
   của loa máy đang bật và đã quan sát được nền vọng thấp; kiểm tra cả ngắt hụt lẫn tự ngắt do tiếng loa.
 - Chờ nhắc lịch và xác nhận “biết rồi” hoặc “hoãn năm phút” để kiểm tra đường Vosk offline
   vẫn hoạt động. Các phép đo độ trễ và tiếng vọng cần chạy trên máy thật.
+
+## Kiểm tra nút và độ ổn định trên M21 (2.4.5)
+
+| Thử trên máy thật | Kết quả cần thấy |
+| --- | --- |
+| Mở app khi đã dừng | “Đã dừng nghe”; nút Dừng nghe bị khóa. Bật nghe chỉ hiện đã chờ gọi tên sau khi micro mở thành công. |
+| Từ chối quyền micro, hoặc thử khi micro bị ứng dụng khác giữ | App báo lỗi hoặc quyền còn thiếu, không báo “đang nghe” giả. |
+| Bật rồi dừng ngay khi đang nạp Vosk; lặp lại 10 lần | Không văng/treo; nạp xong muộn không bật lại mic. Kiểm tra cả nút Dừng nghe trên thông báo. |
+| Bấm Nói chuyện hai lần nhanh; hủy ngay khi đang kết nối | Không mở hai phiên, nhãn lúc kết nối là Hủy kết nối, hủy xong chờ gọi tên. |
+| Ngắt Wi-Fi trong lúc nói | Trạng thái kết nối lại có thể hủy; không treo nút hoặc tự mở thêm lượt mic. |
+| Kết thúc nói chuyện; sau đó Dừng nghe | Kết thúc chỉ đóng phiên, còn Dừng nghe tắt mic nền; gọi lại chỉ có tác dụng khi đã bật nghe. |
+| Chọn giọng, chọn mic đang cắm và thử chọn mic đã rút | Dấu chọn là cấu hình đã lưu, không tải lại màn hình; dòng “Micro đang dùng” báo thiết bị thực tế hoặc chưa xác nhận. Giọng dùng từ lần kết nối mới. |
+| Để chuông nhắc reo sau khi đã dừng nghe | Nhắc vẫn hoạt động; khi hiện nút Biết rồi/Hoãn 5 phút, bấm hai lần chỉ xử lý một lần. Kết thúc nhắc không bật lại nghe nền. |
+| Chờ hết tiếng “Dạ”, nói “Hãy nói chào anh” thử ở khoảng 20 cm | Ly Ly nghe câu tiếp theo; giữa các lượt vẫn cần gọi tên; không chen vào tiếng nói chuyện xung quanh. |
+
+Nếu vẫn văng, ghi lại phiên bản APK, bước thao tác và phần đầu stack lỗi Android (loại
+exception, dòng đầu trong `com.beibei.voice`), không kèm câu thoại, mật khẩu hoặc dữ liệu nhắc lịch.

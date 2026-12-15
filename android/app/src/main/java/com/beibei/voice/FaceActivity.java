@@ -26,11 +26,12 @@ public class FaceActivity extends Activity {
 
     private final Runnable tick = new Runnable() {
         @Override public void run() {
-            caption.setText(captionForState());
-            VoiceService.State st = VoiceService.state;
-            boolean active = st == VoiceService.State.CONNECTING
-                    || st == VoiceService.State.SESSION
-                    || st == VoiceService.State.REMINDING;
+            String text = captionForState();
+            if (!text.contentEquals(caption.getText())) caption.setText(text);
+            VoiceControls.State st = VoiceService.state;
+            boolean active = st == VoiceControls.State.CONNECTING
+                    || st == VoiceControls.State.SESSION
+                    || st == VoiceControls.State.REMINDING;
             if (active) {
                 idleSince = 0;
             } else {
@@ -109,11 +110,15 @@ public class FaceActivity extends Activity {
 
     private String captionForState() {
         switch (VoiceService.state) {
-            case CONNECTING: return "Ly Ly đang nghĩ…";
+            case CONNECTING: return "Đang kết nối…";
             case SESSION:
-                return VoiceService.mouthLevel > 0.04f ? "Ly Ly đang nói" : "Em đang nghe anh nè";
-            case REMINDING: return "Đến giờ nhắc rồi anh ơi";
-            default: return "Anh gọi “Ly Ly” là em dậy liền";
+                if (VoiceService.mouthLevel > 0.04f) return "Ly Ly đang nói";
+                return VoiceService.sessionInputOpen ? "Em đang nghe" : "Gọi “Ly Ly” để nói tiếp";
+            case REMINDING: return "Đến giờ nhắc";
+            case LOADING: return "Đang chuẩn bị micro…";
+            case STOPPING: return "Đang dừng nghe…";
+            case STOPPED: return "Đã dừng nghe";
+            default: return "Đang chờ gọi “Ly Ly”";
         }
     }
 

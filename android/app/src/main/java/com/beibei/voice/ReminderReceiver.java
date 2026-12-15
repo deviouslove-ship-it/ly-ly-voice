@@ -15,7 +15,7 @@ public class ReminderReceiver extends BroadcastReceiver {
             if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(s);
             else c.startService(s);
         } catch (Exception e) {
-            VoiceService.postTapToStartNotification(c, "Đến giờ nhắc — bấm để Ly Ly nhắc anh");
+            VoiceService.postTapToStartNotification(c, "Không phát được lời nhắc — bấm mở Ly Ly để xem lịch");
         }
     }
 }

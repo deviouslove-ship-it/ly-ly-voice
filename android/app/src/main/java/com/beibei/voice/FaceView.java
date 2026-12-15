@@ -51,8 +51,12 @@ public class FaceView extends View {
     private final Runnable frame = new Runnable() {
         @Override public void run() {
             if (!animating) return;
-            invalidate();
-            postOnAnimation(this);
+            if (getWindowVisibility() == VISIBLE && isShown()) {
+                invalidate();
+                postDelayed(this, mode == MODE_PREVIEW ? 66L : 33L);
+            } else {
+                postDelayed(this, 200L);
+            }
         }
     };
 
@@ -148,14 +152,14 @@ public class FaceView extends View {
         if (smooth < 0f) smooth = 0f;
         else if (smooth > 1f) smooth = 1f;
 
-        VoiceService.State st = VoiceService.state;
+        VoiceControls.State st = VoiceService.state;
         float iIdle = 0f, iConn = 0f, iListen = 0f, iSpeak = 0f, iRemind = 0f;
-        if (st == VoiceService.State.CONNECTING) {
+        if (st == VoiceControls.State.CONNECTING) {
             iConn = 1f;
-        } else if (st == VoiceService.State.REMINDING) {
+        } else if (st == VoiceControls.State.REMINDING) {
             iRemind = 1f;
             if (VoiceService.ttsSpeakingPublic || smooth > 0.08f) iSpeak = 0.85f;
-        } else if (st == VoiceService.State.SESSION) {
+        } else if (st == VoiceControls.State.SESSION) {
             if (smooth > 0.045f) iSpeak = 1f;
             else iListen = 1f;
         } else {
