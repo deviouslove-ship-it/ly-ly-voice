@@ -65,7 +65,9 @@ final class WakeTurnGate {
             closeTurn();
             return false;
         }
-        if (playbackPending || (!greetingComplete && now - greetingAt < greetingLimitMs)) {
+        // Câu chào đã xong là mở mic ngay, không chờ hàng đợi phát rỗng hẳn:
+        // chờ playbackPending từng làm mic không bao giờ mở, hỏi gì cũng im.
+        if (!greetingComplete && now - greetingAt < greetingLimitMs) {
             return false;
         }
         return openTurn(now);

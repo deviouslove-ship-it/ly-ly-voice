@@ -612,7 +612,7 @@ public class VoiceService extends Service {
                 try { confirmRecognizer.close(); } catch (Exception ignored) { }
             }
             recognizer = new Recognizer(model, SAMPLE_RATE,
-                    "[\"ly ly\", \"ly ly ơi\", \"li li\", \"lý lý\", \"lì lì\", \"[unk]\"]");
+                    "[\"ly ly\", \"ly ly ơi\", \"li li\", \"li li ơi\", \"lý lý\", \"lì lì\", \"ly\", \"li\", \"[unk]\"]");
             recognizer.setMaxAlternatives(3);
             recognizer.setEndpointerDelays(5.0f, 0.7f, 12.0f);
             confirmRecognizer = new Recognizer(model, SAMPLE_RATE,
@@ -842,12 +842,14 @@ public class VoiceService extends Service {
                 // ở chế độ chờ WAKE giữ MODE_NORMAL để Samsung không làm nhỏ tiếng nói từ xa.
                 if (state == State.CONNECTING || state == State.SESSION) {
                     rememberAudioRoute();
-                    if (bluetoothSpeakerMode) {
-                        am.setMode(AudioManager.MODE_NORMAL);
-                        am.setSpeakerphoneOn(false);
-                    } else {
-                        am.setMode(AudioManager.MODE_IN_COMMUNICATION);
-                        am.setSpeakerphoneOn(!btSpeaker);
+                    // Loa máy trực tiếp: giữ chế độ thường để tiếng phát loa ngoài
+                    // hết công suất; chế độ đàm thoại đẩy tiếng vào loa trong rất nhỏ.
+                    am.setMode(AudioManager.MODE_NORMAL);
+                    am.setSpeakerphoneOn(false);
+                    int maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                    if (am.getStreamVolume(AudioManager.STREAM_MUSIC) < maxVol * 0.4) {
+                        try { am.setStreamVolume(AudioManager.STREAM_MUSIC,
+                                (int) (maxVol * 0.7), 0); } catch (Exception ignored) { }
                     }
                 }
             }
@@ -1741,11 +1743,20 @@ public class VoiceService extends Service {
                     greeting = wakeTurn.isAwaitingGreeting();
                     if (gen == sessionGen) wakeTurn.finishGreeting();
                 }
-                if (!greeting) main.post(() -> {
-                    if (!shuttingDown && gen == sessionGen && state == State.SESSION && !sessionInputOpen) {
-                        setStatus("Phiên vẫn mở · gọi “Ly Ly” để nói tiếp");
+                if (!greeting) {
+                    // Hội thoại liên tục: trả lời xong tự mở mic nghe câu tiếp,
+                    // không bắt gọi tên lại mỗi lượt (phiên tự ngủ sau 5 phút im).
+                    synchronized (wakeTurn) {
+                        long nowMono = SystemClock.elapsedRealtime();
+                        wakeTurn.address(nowMono);
+                        sessionInputOpen = wakeTurn.openTurn(nowMono);
                     }
-                });
+                    main.post(() -> {
+                        if (!shuttingDown && gen == sessionGen && state == State.SESSION) {
+                            setStatus("Em nghe đây");
+                        }
+                    });
+                }
                 suppressModelAudio = false;
                 String userSaid = userTurnText.toString().trim();
                 String modelSaid = modelTurnText.toString().trim();
@@ -2325,8 +2336,7 @@ public class VoiceService extends Service {
                     AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
             output = new AudioTrack.Builder()
                     .setAudioAttributes(new AudioAttributes.Builder()
-                            .setUsage(bluetoothSpeakerMode ? AudioAttributes.USAGE_MEDIA
-                                    : AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                             .build())
                     .setAudioFormat(new AudioFormat.Builder()

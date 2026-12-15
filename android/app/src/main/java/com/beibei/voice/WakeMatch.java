@@ -33,7 +33,7 @@ public final class WakeMatch {
         String t = normalize(text);
         if (t.isEmpty()) return false;
         boolean exact = WAKE_EXACT.matcher(t).matches();
-        if (partial) return exact;
+        if (partial) return exact || WAKE_INSIDE.matcher(t).find();
         boolean inside = WAKE_INSIDE.matcher(t).find();
         if (!exact && !inside) return false;
         if (probabilityRejects(confidence)) return false;
