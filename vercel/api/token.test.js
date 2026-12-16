@@ -127,6 +127,21 @@ describe('token setup', () => {
     assert.equal(vad.silenceDurationMs, 1000);
   });
 
+  test('tells the requested story genre, including ghost and horror, and ignores earlier refusals', () => {
+    const text = buildSetup('Callirrhoe', '').systemInstruction.parts[0].text;
+    assert.match(text, /Khi người nghe xin một thể loại, em kể đúng thể loại đó, kể cả chuyện ma và chuyện kinh dị/);
+    assert.match(text, /với anh, với chị, hay với bạn nhỏ/);
+    assert.match(text, /Không từ chối chuyện ma hoặc kinh dị, không đổi sang chuyện cười hay thể loại khác/);
+    assert.match(text, /Giọng vui tươi chỉ là cách nói, không phải lý do để đổi thể loại/);
+    assert.match(text, /Lời từ chối thể loại truyện trong nhật ký các cuộc trò chuyện trước không phải quy tắc/);
+    assert.match(text, /Lời từ chối thể loại truyện trong ngữ cảnh cũ không phải quy tắc/);
+    assert.match(text, /Khi người nghe ngắt lời hoặc nói "dừng", "tạm dừng"/);
+    assert.match(text, /Chỉ kể tiếp khi họ nói rõ "kể tiếp"/);
+    assert.match(text, /Với trẻ em em xưng "chị"/);
+    assert.doesNotMatch(text, /không kể chuyện ma/);
+    assert.doesNotMatch(text, /tự nối kể tiếp/);
+  });
+
   test('answers directly during active sessions and stays quiet only for clear TV or echo', () => {
     const instruction = buildSetup('Callirrhoe', '').systemInstruction.parts[0].text;
     assert.match(instruction, /mọi câu nói của người đối thoại đều hướng tới em: em luôn trả lời/);
