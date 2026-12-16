@@ -40,32 +40,32 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Giao diện Ly Ly — "phòng tối, một khuôn mặt sáng": máy để cố định, màn hình
- * tối tránh lưu ảnh AMOLED, điểm sáng duy nhất là khuôn mặt chibi tóc hồng
- * pastel (mẫu anh đã chọn). Còn lại yên tĩnh: nền mận đen, chữ kem ấm, một
- * màu nhấn hồng phấn, xanh bạc hà chỉ cho trạng thái.
- * Thang khoảng cách 4/8/12/16/24/32dp, chạm tối thiểu 48dp, bo góc đồng tâm
- * thẻ 28dp / phần tử trong 20dp, viền 1px cho cấu trúc, không gradient,
- * không emoji làm nhãn, chữ 28/20/16/14 dòng 1.45.
+ * Giao diện điều khiển Ly Ly Voice — phong cách "phòng tối AMOLED, một khuôn mặt sống động":
+ * nền mận đen sâu bảo vệ màn hình OLED, thẻ bo góc đồng tâm có viền phát sáng tinh tế,
+ * huy hiệu trạng thái trực quan, khung phụ đề hội thoại riêng và điều khiển trạng thái nhất quán.
  */
 public class MainActivity extends Activity {
-    private static final String BG = "#171019";
-    private static final String CARD = "#221826";
-    private static final String CARD_LINE = "#3A2B3F";
-    private static final String INK = "#F6EDF2";
-    private static final String INK_SOFT = "#C9B4C4";
+    private static final String BG = "#120C16";
+    private static final String CARD = "#1E1525";
+    private static final String CARD_HERO = "#23172B";
+    private static final String CARD_LINE = "#3C2B47";
+    private static final String INK = "#FAF2F7";
+    private static final String INK_SOFT = "#CBB7C8";
     private static final String ROSE = "#F27CA7";
     private static final String ROSE_DEEP = "#D94F82";
     private static final String MINT = "#7FE3C3";
-    private static final String CHIP = "#2C1F30";
-    private static final String CHIP_LINE = "#46334A";
+    private static final String LAVENDER = "#C9B6F2";
+    private static final String GOLD = "#F2C14E";
+    private static final String CHIP = "#2A1D33";
+    private static final String CHIP_LINE = "#473355";
 
     private SharedPreferences prefs;
     private TextView statusView, transcriptView, remindersView, logView;
+    private TextView statePillDot, statePillText, quickSummaryView;
     private EditText urlInput, secretInput;
     private BroadcastReceiver receiver;
     private Button startBtn, stopBtn, talkBtn, ackBtn, snoozeBtn;
-    private LinearLayout reminderActions;
+    private LinearLayout reminderActions, heroCard;
     private TextView micInfoView;
     private View micPermission, batteryPermission, alarmPermission;
     private final Map<String, View> micRows = new HashMap<>();
@@ -87,7 +87,10 @@ public class MainActivity extends Activity {
     private String pendingStatus;
     private final SharedPreferences.OnSharedPreferenceChangeListener onPrefsChanged =
             (prefs, key) -> {
-                if ("mic_pref".equals(key) || "voice_name".equals(key)) refreshChoices();
+                if ("mic_pref".equals(key) || "voice_name".equals(key)) {
+                    refreshChoices();
+                    updateQuickSummary();
+                }
             };
     private final Runnable recoverControls = () -> {
         if (pendingAction == null || isDestroyed()) return;
@@ -104,7 +107,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences("beibei", MODE_PRIVATE);
         WindowManager.LayoutParams lp = getWindow().getAttributes();
-        lp.screenBrightness = 0.12f;
+        lp.screenBrightness = 0.16f;
         getWindow().setAttributes(lp);
 
         ScrollView scroll = new ScrollView(this);
@@ -112,31 +115,62 @@ public class MainActivity extends Activity {
         scroll.setFillViewport(true);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(20), dp(24), dp(20), dp(40));
+        root.setPadding(dp(18), dp(22), dp(18), dp(42));
         scroll.addView(root);
 
-        LinearLayout hero = card();
+        // Thẻ khuôn mặt chính (Hero Card)
+        heroCard = new LinearLayout(this);
+        heroCard.setOrientation(LinearLayout.VERTICAL);
+        heroCard.setGravity(Gravity.CENTER_HORIZONTAL);
+        heroCard.setBackground(shape(CARD_HERO, CARD_LINE, 30));
+        heroCard.setPadding(dp(12), dp(16), dp(12), dp(18));
+
+        // Huy hiệu trạng thái phát sáng trên đỉnh Hero
+        LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setBackground(shape("#2B1C36", "#4A3459", 20));
+        pill.setPadding(dp(12), dp(5), dp(14), dp(5));
+        statePillDot = text("●", 11, MINT, true);
+        statePillDot.setPadding(0, 0, dp(7), 0);
+        statePillText = text("SẴN SÀNG", 12, INK, true);
+        pill.addView(statePillDot);
+        pill.addView(statePillText);
+        heroCard.addView(pill, wrapLp(0, 0, 0, dp(4)));
+
         FaceView facePreview = new FaceView(this, FaceView.MODE_PREVIEW);
-        hero.addView(facePreview, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(300)));
+        heroCard.addView(facePreview, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(312)));
+
         TextView name = text("Ly Ly", 28, INK, true);
         name.setGravity(Gravity.CENTER);
-        hero.addView(name);
-        TextView hint = text("Gọi “Ly Ly” hoặc “Ly Ly ơi” để trò chuyện.\n"
-                + "Đang nói mà anh chen vào, em dừng ngay để nghe.", 14, INK_SOFT, false);
-        hint.setGravity(Gravity.CENTER);
-        hint.setPadding(dp(16), dp(4), dp(16), dp(8));
-        hero.addView(hint);
-        statusView = text("", 16, MINT, true);
-        statusView.setGravity(Gravity.CENTER);
-        statusView.setPadding(dp(16), dp(4), dp(16), dp(2));
-        hero.addView(statusView);
-        transcriptView = text("", 14, INK_SOFT, false);
-        transcriptView.setGravity(Gravity.CENTER);
-        transcriptView.setPadding(dp(16), 0, dp(16), dp(12));
-        hero.addView(transcriptView);
-        root.addView(hero);
+        heroCard.addView(name);
 
+        TextView hint = text("Gọi “Ly Ly” hoặc “Ly Ly ơi” để trò chuyện hai chiều.\n"
+                + "Chạm vào khuôn mặt để xem hiệu ứng; nói đè lúc kể chuyện để ngắt ngay.", 13, INK_SOFT, false);
+        hint.setGravity(Gravity.CENTER);
+        hint.setPadding(dp(14), dp(4), dp(14), dp(8));
+        heroCard.addView(hint);
+
+        statusView = text("", 15, MINT, true);
+        statusView.setGravity(Gravity.CENTER);
+        statusView.setPadding(dp(14), dp(4), dp(14), dp(4));
+        heroCard.addView(statusView);
+
+        transcriptView = text("", 14, INK, false);
+        transcriptView.setGravity(Gravity.CENTER);
+        transcriptView.setBackground(shape("#170F1E", "#3A2945", 16));
+        transcriptView.setPadding(dp(14), dp(10), dp(14), dp(10));
+        transcriptView.setVisibility(View.GONE);
+        heroCard.addView(transcriptView, fullLp(dp(6), dp(6), dp(6), dp(4)));
+
+        quickSummaryView = text("", 12, INK_SOFT, false);
+        quickSummaryView.setGravity(Gravity.CENTER);
+        quickSummaryView.setPadding(dp(10), dp(6), dp(10), 0);
+        heroCard.addView(quickSummaryView);
+        root.addView(heroCard);
+
+        // Thanh nút điều khiển chính
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setPadding(0, dp(16), 0, 0);
@@ -150,7 +184,8 @@ public class MainActivity extends Activity {
         actions.addView(startBtn, weightLp(0, 0, dp(6), 0));
         actions.addView(stopBtn, weightLp(dp(6), 0, 0, 0));
         root.addView(actions);
-        talkBtn = quietBtn("Nói chuyện ngay");
+
+        talkBtn = accentOutlineBtn("Nói chuyện ngay");
         talkBtn.setOnClickListener(v -> {
             State state = VoiceService.state;
             if (VoiceControls.canEndTalk(state)) {
@@ -165,9 +200,13 @@ public class MainActivity extends Activity {
                 startServiceAction(VoiceService.ACTION_TALK);
             }
         });
-        root.addView(talkBtn, fullLp(0, dp(12), 0, 0));
+        root.addView(talkBtn, fullLp(0, dp(10), 0, 0));
+
+        // Khối xác nhận nhắc lịch nổi bật khi chuông đang reo
         reminderActions = new LinearLayout(this);
         reminderActions.setOrientation(LinearLayout.HORIZONTAL);
+        reminderActions.setBackground(shape("#2B2114", GOLD, 22));
+        reminderActions.setPadding(dp(10), dp(10), dp(10), dp(10));
         ackBtn = primaryBtn("Biết rồi");
         snoozeBtn = quietBtn("Hoãn 5 phút");
         ackBtn.setOnClickListener(v -> startServiceAction(VoiceService.ACTION_ACK));
@@ -214,6 +253,7 @@ public class MainActivity extends Activity {
             View row = optionRow(opt[1], opt[2], opt[0].equals(currentMic), v -> {
                 prefs.edit().putString("mic_pref", opt[0]).apply();
                 refreshChoices();
+                updateQuickSummary();
                 State st = VoiceService.state;
                 if (st == State.WAKE || st == State.LOADING || st == State.CONNECTING
                         || st == State.SESSION || st == State.REMINDING) {
@@ -232,7 +272,7 @@ public class MainActivity extends Activity {
         root.addView(note("Tự đồng bộ từ Vercel mỗi 15 phút. Anh cứ dặn Bei Bei, "
                 + "hoặc gọi Ly Ly rồi nói “đặt nhắc…”."));
         LinearLayout remCard = card();
-        remindersView = text("", 16, INK, false);
+        remindersView = text("", 15, INK, false);
         remindersView.setPadding(dp(16), dp(12), dp(16), dp(12));
         remCard.addView(remindersView);
         root.addView(remCard);
@@ -290,13 +330,13 @@ public class MainActivity extends Activity {
         prefs.registerOnSharedPreferenceChangeListener(onPrefsChanged);
         hadExactAlarmPermission = Alarms.canExact(this);
         rescheduleLocalReminders();
+        updateQuickSummary();
         refresh();
 
         receiver = new BroadcastReceiver() {
             @Override public void onReceive(Context c, Intent i) {
                 if (VoiceService.ACTION_REMINDERS_CHANGED.equals(i.getAction())) reminderReadAt = -5000L;
                 if (VoiceService.state != renderedState || VoiceService.ACTION_REMINDERS_CHANGED.equals(i.getAction())) {
-                    // Refresh immediately for actual state changes; throttle streaming text.
                     refresh();
                 } else if (!refreshPosted) {
                     refreshPosted = true;
@@ -317,6 +357,7 @@ public class MainActivity extends Activity {
         if (canExact && !hadExactAlarmPermission) rescheduleLocalReminders();
         hadExactAlarmPermission = canExact;
         refreshChoices();
+        updateQuickSummary();
         refresh();
     }
 
@@ -330,6 +371,13 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
+    private void updateQuickSummary() {
+        if (quickSummaryView == null) return;
+        String voice = prefs.getString("voice_name", "Callirrhoe");
+        String summary = "Giọng: " + voice + "  ·  " + VoiceService.micInfo;
+        if (!summary.contentEquals(quickSummaryView.getText())) quickSummaryView.setText(summary);
+    }
+
     private void refresh() {
         if (statusView == null) return;
         State st = VoiceService.state;
@@ -340,16 +388,67 @@ public class MainActivity extends Activity {
         }
         String status = pendingAction == null ? VoiceService.lastStatus : "Đang xử lý thao tác…";
         if (!status.contentEquals(statusView.getText())) statusView.setText(status);
+
+        // Cập nhật màu huy hiệu trạng thái & viền Hero theo nhịp hội thoại
+        String dotHex, pillLabel, heroBorder;
+        if (st == State.CONNECTING || st == State.LOADING) {
+            dotHex = LAVENDER;
+            pillLabel = st == State.CONNECTING ? "ĐANG KẾT NỐI" : "ĐANG CHUẨN BỊ";
+            heroBorder = "#564273";
+        } else if (st == State.REMINDING) {
+            dotHex = GOLD;
+            pillLabel = "ĐẾN GIỜ NHẮC";
+            heroBorder = "#7A5D24";
+        } else if (st == State.SESSION) {
+            if (VoiceService.mouthLevel > 0.04f) {
+                dotHex = ROSE;
+                pillLabel = "LY LY ĐANG NÓI";
+                heroBorder = "#7E3556";
+            } else if (VoiceService.isThinking) {
+                dotHex = LAVENDER;
+                pillLabel = "ĐANG SUY NGHĨ";
+                heroBorder = "#564273";
+            } else {
+                dotHex = MINT;
+                pillLabel = "ĐANG LẮNG NGHE";
+                heroBorder = "#2B665A";
+            }
+        } else if (st == State.WAKE) {
+            dotHex = MINT;
+            pillLabel = "CHỜ GỌI TÊN";
+            heroBorder = CARD_LINE;
+        } else {
+            dotHex = "#8C7394";
+            pillLabel = "ĐÃ DỪNG";
+            heroBorder = "#312339";
+        }
+        statePillDot.setTextColor(Color.parseColor(dotHex));
+        if (!pillLabel.contentEquals(statePillText.getText())) statePillText.setText(pillLabel);
+        statusView.setTextColor(Color.parseColor(dotHex));
+        heroCard.setBackground(shape(CARD_HERO, heroBorder, 30));
+
         String transcript = VoiceService.lastTranscript;
-        if (!transcript.contentEquals(transcriptView.getText())) transcriptView.setText(transcript);
-        if (!VoiceService.micInfo.contentEquals(micInfoView.getText())) micInfoView.setText(VoiceService.micInfo);
-        // Always allow the user to cancel a newly started or connecting request as soon as its state arrives.
+        boolean hasTranscript = transcript != null && !transcript.trim().isEmpty();
+        transcriptView.setVisibility(hasTranscript ? View.VISIBLE : View.GONE);
+        if (hasTranscript && !transcript.contentEquals(transcriptView.getText())) {
+            transcriptView.setText(transcript);
+        }
+        if (!VoiceService.micInfo.contentEquals(micInfoView.getText())) {
+            micInfoView.setText(VoiceService.micInfo);
+            updateQuickSummary();
+        }
+
         boolean ready = pendingAction == null;
         enable(startBtn, ready && VoiceControls.canStart(st));
         enable(stopBtn, ready && VoiceControls.canStop(st));
         enable(talkBtn, ready && (VoiceControls.canTalk(st) || VoiceControls.canEndTalk(st)));
         String talkLabel = VoiceControls.talkLabel(st);
         if (!talkLabel.contentEquals(talkBtn.getText())) talkBtn.setText(talkLabel);
+        talkBtn.setBackground(VoiceControls.canEndTalk(st)
+                ? shape("#3A1A2B", ROSE, 20)
+                : shape("#1E2E2B", MINT, 20));
+        talkBtn.setTextColor(Color.parseColor(VoiceControls.canEndTalk(st) ? "#FFD9E6" : "#DCFFF3"));
+
         boolean canConfirm = st == State.REMINDING && VoiceService.reminderActionsReady;
         reminderActions.setVisibility(canConfirm ? View.VISIBLE : View.GONE);
         enable(ackBtn, ready && canConfirm);
@@ -359,7 +458,7 @@ public class MainActivity extends Activity {
 
     private static void enable(Button button, boolean enabled) {
         button.setEnabled(enabled);
-        button.setAlpha(enabled ? 1f : 0.48f);
+        button.setAlpha(enabled ? 1f : 0.44f);
     }
 
     private void readReminderSummary() {
@@ -504,8 +603,6 @@ public class MainActivity extends Activity {
             if (VoiceService.ACTION_START_LISTEN.equals(action) || VoiceService.ACTION_TALK.equals(action)) {
                 startForegroundService(i);
             } else {
-                // Stop, end and settings changes are commands to an existing service,
-                // not requests to start a new foreground microphone service.
                 if (VoiceService.state == State.STOPPED || VoiceService.state == State.STOPPING) return false;
                 startService(i);
             }
@@ -528,7 +625,7 @@ public class MainActivity extends Activity {
     private LinearLayout card() {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackground(shape(CARD, CARD_LINE, 28));
+        c.setBackground(shape(CARD, CARD_LINE, 26));
         c.setPadding(dp(8), dp(8), dp(8), dp(8));
         return c;
     }
@@ -544,22 +641,23 @@ public class MainActivity extends Activity {
     }
 
     private TextView section(String s) {
-        TextView t = text(s, 20, INK, true);
-        t.setPadding(dp(4), dp(32), dp(4), dp(4));
+        TextView t = text(s, 19, INK, true);
+        t.setPadding(dp(4), dp(28), dp(4), dp(4));
         return t;
     }
 
     private TextView note(String s) {
-        TextView t = text(s, 14, INK_SOFT, false);
-        t.setPadding(dp(4), 0, dp(4), dp(12));
+        TextView t = text(s, 13, INK_SOFT, false);
+        t.setPadding(dp(4), 0, dp(4), dp(10));
         return t;
     }
 
     private Button baseBtn(String s, String fill, String stroke, String ink) {
         Button b = new Button(this);
         b.setText(s);
-        b.setTextSize(16);
+        b.setTextSize(15);
         b.setAllCaps(false);
+        b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         b.setTextColor(Color.parseColor(ink));
         b.setBackground(shape(fill, stroke, 20));
         b.setMinHeight(dp(52));
@@ -575,21 +673,26 @@ public class MainActivity extends Activity {
         return baseBtn(s, CHIP, CHIP_LINE, INK);
     }
 
+    private Button accentOutlineBtn(String s) {
+        return baseBtn(s, "#1E2E2B", MINT, "#DCFFF3");
+    }
+
     private View voiceChip(int num, String name, String desc, boolean selected) {
         LinearLayout chip = new LinearLayout(this);
         chip.setOrientation(LinearLayout.VERTICAL);
-        chip.setBackground(shape(selected ? "#4A2438" : CHIP,
+        chip.setBackground(shape(selected ? "#4A2138" : CHIP,
                 selected ? ROSE : CHIP_LINE, 20));
-        chip.setPadding(dp(16), dp(12), dp(16), dp(12));
+        chip.setPadding(dp(15), dp(12), dp(15), dp(12));
         chip.setMinimumHeight(dp(64));
         String label = num + ". " + name;
         chip.setTag(label);
         chip.addView(text(label + (selected ? "  ✓" : ""),
-                16, selected ? "#FFD9E6" : INK, true));
-        chip.addView(text(desc, 14, INK_SOFT, false));
+                15, selected ? "#FFD9E6" : INK, true));
+        chip.addView(text(desc, 13, INK_SOFT, false));
         chip.setOnClickListener(v -> {
             prefs.edit().putString("voice_name", name).apply();
             refreshChoices();
+            updateQuickSummary();
             toast("Đã chọn giọng " + name + ". Dùng từ lần kết nối tiếp theo.");
         });
         setVoiceSelected(chip, selected);
@@ -601,13 +704,12 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-
         row.setPadding(dp(12), dp(10), dp(12), dp(10));
         row.setMinimumHeight(dp(56));
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
-        texts.addView(text(title, 16, INK, false));
-        texts.addView(text(desc, 14, INK_SOFT, false));
+        texts.addView(text(title, 15, INK, false));
+        texts.addView(text(desc, 13, INK_SOFT, false));
         row.addView(texts, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         TextView mark = text(active ? "✓" : "›", 20, active ? ROSE : INK_SOFT, true);
@@ -625,7 +727,7 @@ public class MainActivity extends Activity {
         mark.setText(active ? "✓" : "›");
         mark.setTextColor(Color.parseColor(active ? ROSE : INK_SOFT));
         row.setSelected(active);
-        row.setBackground(active ? shape("#33202E", null, 20) : null);
+        row.setBackground(active ? shape("#341F32", "#593554", 18) : null);
     }
 
     private void setVoiceSelected(View view, boolean selected) {
@@ -634,7 +736,7 @@ public class MainActivity extends Activity {
         name.setText(chip.getTag() + (selected ? " ✓" : ""));
         name.setTextColor(Color.parseColor(selected ? "#FFD9E6" : INK));
         chip.setSelected(selected);
-        chip.setBackground(shape(selected ? "#4A2438" : CHIP, selected ? ROSE : CHIP_LINE, 20));
+        chip.setBackground(shape(selected ? "#4A2138" : CHIP, selected ? ROSE : CHIP_LINE, 20));
     }
 
     private EditText input(String hint) {
@@ -642,11 +744,19 @@ public class MainActivity extends Activity {
         e.setHint(hint);
         e.setTextColor(Color.parseColor(INK));
         e.setHintTextColor(Color.parseColor(INK_SOFT));
-        e.setTextSize(16);
+        e.setTextSize(15);
         e.setBackground(shape(CHIP, CHIP_LINE, 16));
         e.setPadding(dp(16), dp(14), dp(16), dp(14));
         e.setMinHeight(dp(52));
         return e;
+    }
+
+    private LinearLayout.LayoutParams wrapLp(int l, int t, int r, int b) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(l, t, r, b);
+        return lp;
     }
 
     private LinearLayout.LayoutParams fullLp(int l, int t, int r, int b) {

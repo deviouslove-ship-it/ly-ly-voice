@@ -7,10 +7,10 @@ import static org.junit.Assert.assertTrue;
 
 public class WakeMatchTest {
     @Test
-    public void partialMustBeTheWholePhrase() {
+    public void partialMatchesExactOrInsideWakePhrase() {
         assertTrue(WakeMatch.accept("ly ly", true, Double.NaN));
         assertTrue(WakeMatch.accept("Lý Lý ơi", true, Double.NaN));
-        assertFalse(WakeMatch.accept("ừ ly ly ơi giúp", true, Double.NaN));
+        assertTrue(WakeMatch.accept("ừ ly ly ơi giúp", true, Double.NaN));
         assertFalse(WakeMatch.accept("xin chào", true, Double.NaN));
     }
 

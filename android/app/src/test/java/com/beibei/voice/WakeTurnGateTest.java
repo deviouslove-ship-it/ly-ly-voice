@@ -68,9 +68,8 @@ public class WakeTurnGateTest {
         assertFalse(gate.isOpen());
         assertFalse(gate.openAfterGreeting(8000, false));
         gate.finishGreeting();
-        assertFalse(gate.openAfterGreeting(8100, true));
-        assertTrue(gate.openAfterGreeting(8400, false));
-        assertFalse(gate.shouldCloseTurn(14399));
+        assertTrue(gate.openAfterGreeting(8100, true));
+        assertFalse(gate.shouldCloseTurn(14099));
         gate.recorded(9000, true);
         assertTrue(gate.shouldCloseTurn(10100));
         assertTrue(gate.closeTurn());

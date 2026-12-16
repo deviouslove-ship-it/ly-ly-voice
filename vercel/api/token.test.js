@@ -124,14 +124,14 @@ describe('token setup', () => {
     assert.equal(vad.startOfSpeechSensitivity, 'START_SENSITIVITY_HIGH');
     assert.equal(vad.endOfSpeechSensitivity, 'END_SENSITIVITY_LOW');
     assert.equal(vad.prefixPaddingMs, 250);
-    assert.equal(vad.silenceDurationMs, 550);
+    assert.equal(vad.silenceDurationMs, 1000);
   });
 
-  test('keeps quiet for background conversation without asking callers to repeat the wake word', () => {
+  test('answers directly during active sessions and stays quiet only for clear TV or echo', () => {
     const instruction = buildSetup('Callirrhoe', '').systemInstruction.parts[0].text;
-    assert.match(instruction, /Chỉ trả lời lời gọi hoặc yêu cầu rõ ràng hướng tới Ly Ly/);
-    assert.match(instruction, /nói chuyện với nhau.*em im lặng: không chen lời, không hỏi lại, không gọi công cụ/);
-    assert.match(instruction, /Không yêu cầu câu nói phải lặp tên Ly Ly nếu ứng dụng đã mở lượt nói/);
+    assert.match(instruction, /mọi câu nói của người đối thoại đều hướng tới em: em luôn trả lời/);
+    assert.match(instruction, /kể chuyện, đọc thơ, hát, đố vui thì em thực hiện ngay, không im lặng/);
+    assert.match(instruction, /Chỉ im lặng với tiếng TV, nhạc hoặc tiếng vọng loa/);
   });
 
   test('default voice must be one of the ten female voices', () => {

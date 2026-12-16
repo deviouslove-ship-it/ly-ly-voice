@@ -96,6 +96,10 @@ public class VoiceService extends Service {
     public static volatile String lastTranscript = "";
     /** Biên độ tiếng đang phát (0..1) để miệng Ly Ly cử động khớp tiếng. */
     public static volatile float mouthLevel = 0f;
+    /** Biên độ giọng người nói vào micro (0..1) để vòng sóng nghe phản hồi theo giọng. */
+    public static volatile float micLevel = 0f;
+    /** True khi Ly Ly đang suy nghĩ / gọi công cụ (think_deep, tra trí nhớ, lịch nhắc). */
+    public static volatile boolean isThinking = false;
     public static volatile boolean ttsSpeakingPublic = false;
     /** Gợi ý giọng người vừa gọi tên: "anh", "chị", "bạn nhỏ", hoặc "unknown". */
     public static volatile String speakerAddress = "";
@@ -545,6 +549,10 @@ public class VoiceService extends Service {
 
     private void ensureListening() {
         holdListenLocks();
+        if (!shuttingDown && prefs.getBoolean("listening_enabled", false)) {
+            main.removeCallbacks(audioWatchdog);
+            main.postDelayed(audioWatchdog, 30_000L);
+        }
         if (shuttingDown || audioReady || audioStarting || modelLoading) return;
         if (state == State.STOPPED) {
             state = State.LOADING;
@@ -647,6 +655,7 @@ public class VoiceService extends Service {
                 }
                 noteCaptureRate();
                 updateRoutedMicrophone();
+                lastAudioBeatAt = SystemClock.elapsedRealtime();
                 main.post(() -> {
                     if (shuttingDown) return;
                     audioStarting = false;
@@ -938,21 +947,35 @@ public class VoiceService extends Service {
         Nhịp tim cũ quá 15 giây thì tự dựng lại bộ nghe. */
     private final Runnable audioWatchdog = new Runnable() {
         @Override public void run() {
-            if (!shuttingDown && prefs.getBoolean("listening_enabled", false)) {
+            if (shuttingDown) return;
+            if (prefs.getBoolean("listening_enabled", false)) {
                 holdListenLocks();
                 long stale = SystemClock.elapsedRealtime() - lastAudioBeatAt;
                 if (lastAudioBeatAt > 0 && stale > 15_000L && state == State.WAKE) {
                     Log.w(TAG, "Luồng micro treo " + stale + "ms, dựng lại bộ nghe");
+                    lastAudioBeatAt = 0;
                     audioReady = false;
                     audioRunning = false;
                     audioStarting = false;
                     state = State.LOADING;
-                    ensureListening();
+                    Thread stuck = audioThread;
+                    new Thread(() -> {
+                        synchronized (audioLock) {
+                            AudioRecord input = recorder;
+                            if (input != null) try { input.stop(); } catch (RuntimeException ignored) { }
+                        }
+                        if (stuck != null) stuck.interrupt();
+                        main.post(() -> {
+                            if (!shuttingDown && prefs.getBoolean("listening_enabled", false)) {
+                                ensureListening();
+                            }
+                        });
+                    }, "lyly-audio-recover").start();
                 } else if (!audioReady && !audioStarting && !modelLoading) {
                     ensureListening();
                 }
             }
-            main.postDelayed(this, 30_000L);
+            if (!shuttingDown) main.postDelayed(this, 30_000L);
         }
     };
 
@@ -1457,6 +1480,8 @@ public class VoiceService extends Service {
         boolean keepBuffered = !setupComplete && hadActiveAddress;
         setupComplete = false;
         sessionInputOpen = false;
+        micLevel = 0f;
+        isThinking = false;
         if (socket != null && ws == socket) ws = null;
         if (socket != null) {
             try { socket.close(1000, "done"); } catch (Exception ignored) { }
@@ -1697,6 +1722,7 @@ public class VoiceService extends Service {
                 return;
             }
             if (msg.has("toolCall")) {
+                isThinking = true;
                 handleToolCall(msg.getJSONObject("toolCall"), gen);
                 return;
             }
@@ -1727,6 +1753,7 @@ public class VoiceService extends Service {
                             if (suppressModelAudio) continue;
                             byte[] pcm = Base64.decode(inline.getString("data"), Base64.DEFAULT);
                             if (!enqueuePlayback(pcm, gen)) return;
+                            isThinking = false;
                             queuedAnyAudio = true;
                         }
                     }
@@ -1977,8 +2004,29 @@ public class VoiceService extends Service {
         cổng nhiễu/vọng loa trong sendAudioChunk lo phần lọc. */
     private void processLiveMic(byte[] buf, int n) {
         if (state == State.SESSION && setupComplete && !ttsSpeaking) {
-            sessionInputOpen = true;
-            sendAudioChunk(buf, n);
+            boolean readyToStream = true;
+            synchronized (wakeTurn) {
+                long now = SystemClock.elapsedRealtime();
+                if (wakeTurn.isAwaitingGreeting()) {
+                    if (wakeTurn.openAfterGreeting(now, playbackPending())) {
+                        liveOnset.clear();
+                        pcmBatch.reset();
+                        speechHangoverFrames = 0;
+                        if (!bluetoothSpeakerMode) lastPlaybackAt = 0;
+                        main.post(() -> {
+                            if (state == State.SESSION) setStatus("Em nghe đây");
+                        });
+                    } else {
+                        readyToStream = false;
+                    }
+                } else if (!wakeTurn.isOpen()) {
+                    wakeTurn.address(now);
+                    wakeTurn.openTurn(now);
+                }
+                sessionInputOpen = readyToStream && wakeTurn.isOpen();
+            }
+            if (readyToStream) sendAudioChunk(buf, n);
+            else micLevel = 0f;
             return;
         }
         boolean turnOpen;
@@ -2203,9 +2251,16 @@ public class VoiceService extends Service {
             // Đừng gửi lại một phần onset trước khi đã xác nhận; sẽ phát lại theo thứ tự.
             boolean silence = bargeOnsetBytes > 0 || AudioGate.replaceWithSilence(
                     modelSpeaking, suppressModelAudio, 0, r, echoBaseline, gate);
+            micLevel = (!silence && !overPlayback)
+                    ? (float) Math.min(1.0, Math.max(0.08, r / 3500.0))
+                    : micLevel * 0.72f;
+            if (micLevel < 0.02f) micLevel = 0f;
             boolean alreadySent;
             synchronized (wakeTurn) {
                 alreadySent = wakeTurn.hasSentAudio();
+                if (!silence && !overPlayback) {
+                    wakeTurn.address(SystemClock.elapsedRealtime());
+                }
             }
             if (!alreadySent) {
                 if (overPlayback) {
@@ -2323,6 +2378,8 @@ public class VoiceService extends Service {
         }
         setupComplete = false;
         sessionInputOpen = false;
+        micLevel = 0f;
+        isThinking = false;
         synchronized (wakeTurn) {
             wakeTurn.closeTurn();
             liveOnset.clear();
@@ -2585,6 +2642,8 @@ public class VoiceService extends Service {
                 ws.send(msg.toString());
             } catch (Exception e) {
                 Log.w(TAG, "Xử lý toolCall lỗi", e);
+            } finally {
+                if (gen == sessionGen) isThinking = false;
             }
         }, "beibei-tool").start();
     }
