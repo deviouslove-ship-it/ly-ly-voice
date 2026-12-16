@@ -100,14 +100,14 @@ export function buildSetup(voice, resumeHandle) {
     sessionResumption: resumeHandle ? { handle: resumeHandle } : {},
     contextWindowCompression: { slidingWindow: { targetTokens: 32000 }, triggerTokens: 48000 },
     // Tiếng dưới sàn vọng và khoảng lặng cuối câu đã được app lọc thành im lặng sạch,
-    // nên bắt đầu nói nhạy và silenceDurationMs ngắn (550ms) giúp giảm rõ độ trễ phản hồi.
+    // nên bắt đầu nói nhạy và silenceDurationMs 1000ms chờ hết ý giúp giảm rõ độ trễ phản hồi.
     realtimeInputConfig: {
       automaticActivityDetection: {
         disabled: false,
         startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
         endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
         prefixPaddingMs: 250,
-        silenceDurationMs: 550,
+        silenceDurationMs: 1000,
       },
     },
     tools: [{

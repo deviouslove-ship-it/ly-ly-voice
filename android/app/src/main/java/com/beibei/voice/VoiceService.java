@@ -932,6 +932,30 @@ public class VoiceService extends Service {
         return false;
     }
 
+    private volatile long lastAudioBeatAt;
+
+    /** Canh luồng micro: ngủ lâu Samsung có thể treo luồng đọc mà không báo lỗi.
+        Nhịp tim cũ quá 15 giây thì tự dựng lại bộ nghe. */
+    private final Runnable audioWatchdog = new Runnable() {
+        @Override public void run() {
+            if (!shuttingDown && prefs.getBoolean("listening_enabled", false)) {
+                holdListenLocks();
+                long stale = SystemClock.elapsedRealtime() - lastAudioBeatAt;
+                if (lastAudioBeatAt > 0 && stale > 15_000L && state == State.WAKE) {
+                    Log.w(TAG, "Luồng micro treo " + stale + "ms, dựng lại bộ nghe");
+                    audioReady = false;
+                    audioRunning = false;
+                    audioStarting = false;
+                    state = State.LOADING;
+                    ensureListening();
+                } else if (!audioReady && !audioStarting && !modelLoading) {
+                    ensureListening();
+                }
+            }
+            main.postDelayed(this, 30_000L);
+        }
+    };
+
     private void audioLoop() {
         short[] samples = new short[SAMPLE_RATE / 50];
         byte[] buf = new byte[samples.length * 2];
@@ -989,6 +1013,7 @@ public class VoiceService extends Service {
                 continue;
             }
             consecutiveFailures = 0;
+            lastAudioBeatAt = SystemClock.elapsedRealtime();
             if (++routeRefresh >= 50) {
                 routeRefresh = 0;
                 String previous = micInfo;
@@ -1948,8 +1973,14 @@ public class VoiceService extends Service {
                 && mic != null && mic.getType() == android.media.AudioDeviceInfo.TYPE_BUILTIN_MIC;
     }
 
-    /** Không gửi frame mic nào lên mạng khi chưa có lượt nói được mở bằng từ khóa. */
+    /** Hội thoại hai chiều như cuộc gọi: trong phiên mic mở liên tục,
+        cổng nhiễu/vọng loa trong sendAudioChunk lo phần lọc. */
     private void processLiveMic(byte[] buf, int n) {
+        if (state == State.SESSION && setupComplete && !ttsSpeaking) {
+            sessionInputOpen = true;
+            sendAudioChunk(buf, n);
+            return;
+        }
         boolean turnOpen;
         boolean shouldClose;
         synchronized (wakeTurn) {
