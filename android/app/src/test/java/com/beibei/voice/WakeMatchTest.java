@@ -53,6 +53,13 @@ public class WakeMatchTest {
                 "{\"alternatives\" : [{ \"confidence\" : 361,78, \"text\" : \"ly ly\" }]}"));
     }
 
+    @Test public void standbyRequiresTheTopCompleteWakePhrase() {
+        assertTrue(WakeMatch.acceptStandbyResult("{\"text\":\"Ly Ly ơi [unk]\"}"));
+        assertFalse(WakeMatch.acceptStandbyResult("{\"text\":\"ly ly giữ trật tự\"}"));
+        assertFalse(WakeMatch.acceptStandbyResult("{\"text\":\"anh nói về ly ly\"}"));
+        assertFalse(WakeMatch.acceptStandbyResult("{\"alternatives\":[{\"confidence\":20,\"text\":\"ly ly im lặng\"},{\"confidence\":18,\"text\":\"ly ly\"}]}"));
+    }
+
     @Test
     public void extractTextsHandlesNBestAlternativesAndFlatJson() {
         java.util.List<String> nbest = WakeMatch.extractTexts(

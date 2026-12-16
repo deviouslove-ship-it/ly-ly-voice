@@ -36,18 +36,34 @@ public class WakeTurnGateTest {
         assertFalse(gate.isOpen());
     }
 
-    @Test public void fiveMinutesCountsFromAddressNotAudioOrReconnection() {
+    @Test public void threeMinutesCountsFromConfirmedActivityNotAudioOrReconnection() {
         WakeTurnGate gate = new WakeTurnGate();
         gate.address(1000);
         gate.openTurn(1000);
         gate.recorded(3000, true);
         gate.closeTurn();
-        assertEquals(1, gate.remaining(300999));
-        assertEquals(0, gate.remaining(301000));
-        assertFalse(gate.openTurn(301000));
-        gate.address(301001);
-        assertTrue(gate.openTurn(301001));
-        assertEquals(300000, gate.remaining(301001));
+        assertEquals(1, gate.remaining(180999));
+        assertEquals(0, gate.remaining(181000));
+        assertFalse(gate.openTurn(181000));
+        gate.address(181001);
+        assertTrue(gate.openTurn(181001));
+        assertEquals(180000, gate.remaining(181001));
+    }
+
+    @Test public void realSpeechRenewsButNoiseAndReopeningDoNot() {
+        WakeTurnGate gate = new WakeTurnGate();
+        gate.address(1000);
+        assertTrue(gate.openTurn(1000));
+        assertTrue(gate.confirmUserSpeech(2000, "Ừ"));
+        assertEquals(180000, gate.remaining(2000));
+        assertTrue(gate.openTurn(180000));
+        gate.recorded(180010, true); // raw input is not confirmation
+        assertFalse(gate.confirmUserSpeech(180020, "…"));
+        assertEquals(1, gate.remaining(181999));
+        assertFalse(gate.confirmUserSpeech(182000, "Lời đến muộn"));
+        assertFalse(gate.openTurn(182000));
+        gate.address(182001);
+        assertTrue(gate.openTurn(182001));
     }
 
     @Test public void longOrNoisyUtteranceCannotKeepMicOpenForever() {
@@ -82,9 +98,9 @@ public class WakeTurnGateTest {
         gate.awaitGreeting(2000);
         assertFalse(gate.openAfterGreeting(11999, false));
         assertTrue(gate.openAfterGreeting(12000, false));
-        gate.awaitGreeting(300900);
+        gate.awaitGreeting(180900);
         gate.finishGreeting();
-        assertFalse(gate.openAfterGreeting(301000, false));
+        assertFalse(gate.openAfterGreeting(181000, false));
         assertFalse(gate.isOpen());
     }
 

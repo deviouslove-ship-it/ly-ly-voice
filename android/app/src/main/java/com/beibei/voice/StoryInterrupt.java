@@ -12,6 +12,8 @@ public final class StoryInterrupt {
     private static final Pattern STOP = Pattern.compile(PREFIX
             + "(?:tạm dừng|tạm ngừng|dừng(?: lại| kể(?: chuyện)?| nói| ngay)?"
             + "|ngừng(?: nói| kể(?: chuyện)?| lại)?|thôi(?: không nghe nữa| không kể nữa)?|im(?: lặng| ngay)?)" + SUFFIX);
+    private static final Pattern QUIET = Pattern.compile(PREFIX
+            + "(?:im lặng|giữ trật tự|yên lặng|giữ im lặng|đừng nói nữa|đừng nói tiếp)" + SUFFIX);
     private static final Pattern END = Pattern.compile(PREFIX
             + "(?:tạm biệt(?: em| chị| ly ly)?|kết thúc (?:cuộc )?trò chuyện"
             + "|không cần nữa)" + SUFFIX);
@@ -32,6 +34,10 @@ public final class StoryInterrupt {
 
     public static boolean haltPhrase(String text) {
         return STOP.matcher(normalize(text)).matches();
+    }
+
+    public static boolean quietPhrase(String text) {
+        return QUIET.matcher(normalize(text)).matches();
     }
 
     public static boolean endPhrase(String text) {

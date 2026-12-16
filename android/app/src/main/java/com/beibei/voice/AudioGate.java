@@ -102,6 +102,24 @@ public final class AudioGate {
         return rms < gate;
     }
 
+    /**
+     * Cheap PCM screen for very low-frequency, fan-like rumble. Not a speaker identifier
+     * or a full VAD. Keep quiet speech eligible; ASR, not volume, confirms activity.
+     */
+    public static boolean hasSpeechBandEnergy(byte[] pcm, int length) {
+        int limit = Math.min(pcm.length, length) & ~1;
+        if (limit < 4) return false;
+        long abs = 0, delta = 0;
+        int prev = (short) ((pcm[0] & 255) | (pcm[1] << 8));
+        for (int i = 2; i < limit; i += 2) {
+            int sample = (short) ((pcm[i] & 255) | (pcm[i + 1] << 8));
+            abs += Math.abs(sample);
+            delta += Math.abs(sample - prev);
+            prev = sample;
+        }
+        return abs > 0 && delta * 1000 >= abs * 32;
+    }
+
     /** Trong vài trăm mili giây đầu câu chào, interrupted giả không được xóa bộ đệm phát. */
     public static boolean flushOnInterrupt(boolean suppressModelAudio, long now, long bargeCooldownUntil) {
         if (suppressModelAudio) return true;

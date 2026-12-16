@@ -1,12 +1,12 @@
 package com.beibei.voice;
 
 /**
- * Chỉ mở một lượt audio sau khi người dùng gọi tên hoặc bấm nói.
+ * Gọi tên hoặc bấm nói để mở phiên; mở lượt tiếp theo không tự gia hạn phiên.
  * Mọi mốc dùng đồng hồ đơn điệu của thiết bị, không dùng giờ thực.
  * Caller đồng bộ truy cập, gồm cả lúc gửi frame và khi đóng luồng.
  */
 final class WakeTurnGate {
-    static final long SESSION_IDLE_MS = 5 * 60_000L;
+    static final long SESSION_IDLE_MS = 3 * 60_000L;
     static final long START_WAIT_MS = 6_000L;
     static final long TURN_LIMIT_MS = 20_000L;
     static final long END_SILENCE_MS = 1_100L;
@@ -33,6 +33,14 @@ final class WakeTurnGate {
 
     void address(long now) {
         addressedAt = now;
+    }
+
+    /** Never revive a session already at its deadline, even with a late transcript. */
+    boolean confirmUserSpeech(long now, String transcript) {
+        if (remaining(now) == 0 || transcript == null
+                || transcript.codePoints().noneMatch(Character::isLetterOrDigit)) return false;
+        address(now);
+        return true;
     }
 
     boolean openTurn(long now) {

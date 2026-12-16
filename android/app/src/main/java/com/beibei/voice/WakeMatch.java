@@ -66,6 +66,27 @@ public final class WakeMatch {
         return accept(text, false, minWordConfidence(json));
     }
 
+    /** In standby never wake on a request to stay silent or an alternative alone. */
+    public static boolean acceptStandbyResult(String json) {
+        if (json == null || json.isEmpty()) return false;
+        String repaired = repairDecimalCommas(json);
+        if (repaired.contains("\"alternatives\"")) {
+            Matcher blocks = FLAT_OBJECT.matcher(stripObjectsWithoutText(repaired));
+            while (blocks.find()) {
+                String block = blocks.group();
+                Matcher tm = TEXT_FIELD.matcher(block);
+                if (tm.find()) return exactWake(tm.group(1), confidenceIn(block));
+            }
+            return false;
+        }
+        Matcher tm = TEXT_FIELD.matcher(repaired);
+        return tm.find() && exactWake(tm.group(1), minWordConfidence(repaired));
+    }
+
+    private static boolean exactWake(String text, double confidence) {
+        return WAKE_EXACT.matcher(normalize(text)).matches() && !probabilityRejects(confidence);
+    }
+
     /**
      * Lấy tất cả chuỗi text từ kết quả cuối của Vosk, hỗ trợ cả định dạng n-best
      * ("alternatives") lẫn định dạng phẳng ("text") và sửa lỗi dấu phẩy thập phân.

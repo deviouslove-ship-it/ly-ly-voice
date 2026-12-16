@@ -58,6 +58,17 @@ public class StoryInterruptTest {
     }
 
     @Test
+    public void quietCommandsAreDistinctFromNegationAndPause() {
+        assertTrue(StoryInterrupt.quietPhrase("Lyly im lặng!"));
+        assertTrue(StoryInterrupt.quietPhrase("Ly Ly, giữ trật tự nhé"));
+        assertTrue(StoryInterrupt.quietPhrase("Ly Ly ơi, đừng nói nữa"));
+        assertFalse(StoryInterrupt.quietPhrase("đừng im lặng"));
+        assertFalse(StoryInterrupt.quietPhrase("im lặng là gì"));
+        assertFalse(StoryInterrupt.quietPhrase("Ly Ly hỏi vì sao cần giữ trật tự"));
+        assertFalse(StoryInterrupt.quietPhrase("dừng kể"));
+    }
+
+    @Test
     public void naturalVietnameseStoryStartAndStopPhrasesMatch() {
         assertTrue(StoryInterrupt.startPhrase("Hãy kể chuyện Tấm Cám"));
         assertTrue(StoryInterrupt.startPhrase("Ly Ly ơi, kể cho bé nghe một câu chuyện"));

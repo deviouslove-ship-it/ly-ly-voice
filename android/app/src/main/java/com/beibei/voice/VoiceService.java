@@ -157,6 +157,9 @@ public class VoiceService extends Service {
     private final WakeTurnGate wakeTurn = new WakeTurnGate(1_800L, 4_500L);
     private final Runnable sleepWhenIdle = this::checkSessionIdle;
     private volatile boolean firstAddressedTurn;
+    private volatile boolean quietEnding;
+    private volatile boolean reconnectWithoutGreeting;
+    private boolean userActivityConfirmed;
     private volatile boolean endAfterTurn = false;
     private volatile AudioTrack track;
     private final LinkedBlockingQueue<byte[]> playQueue = new LinkedBlockingQueue<>();
@@ -621,7 +624,10 @@ public class VoiceService extends Service {
                 try { confirmRecognizer.close(); } catch (Exception ignored) { }
             }
             recognizer = new Recognizer(model, SAMPLE_RATE,
-                    "[\"ly ly\", \"ly ly ơi\", \"li li\", \"li li ơi\", \"lý lý\", \"lì lì\", \"ly\", \"li\", \"[unk]\"]");
+                    "[\"ly ly\", \"ly ly ơi\", \"li li\", \"li li ơi\", \"lý lý\", \"lì lì\", "
+                    + "\"ly ly im lặng\", \"ly ly giữ trật tự\", \"ly ly ơi im lặng\", "
+                    + "\"ly ly ơi giữ trật tự\", \"ly ly yên lặng\", "
+                    + "\"ly ly giữ im lặng\", \"ly ly đừng nói nữa\", \"[unk]\"]");
             recognizer.setMaxAlternatives(3);
             recognizer.setEndpointerDelays(5.0f, 0.7f, 12.0f);
             confirmRecognizer = new Recognizer(model, SAMPLE_RATE,
@@ -1130,7 +1136,9 @@ public class VoiceService extends Service {
         boolean endpoint = rec.acceptWaveForm(norm, norm.length);
         String partial = extract(rec.getPartialResult(), "partial");
         if (!partial.isEmpty()) {
-            if (wakeMode && WakeMatch.accept(partial, true, Double.NaN)) {
+            // In standby wait for a final result: tentative “Ly Ly” can be
+            // background noise or the beginning of a quiet command.
+            if (wakeMode && state == State.SESSION && WakeMatch.accept(partial, true, Double.NaN)) {
                 onWakeWord(partial);
                 return;
             }
@@ -1153,7 +1161,8 @@ public class VoiceService extends Service {
 
     /** Kết quả cuối: đúng cụm gọi tên. Điểm n-best của Vosk không phải xác suất 0..1. */
     private boolean wakeAccepted(String resultJson) {
-        return WakeMatch.acceptResultJson(resultJson);
+        return state == State.SESSION ? WakeMatch.acceptResultJson(resultJson)
+                : WakeMatch.acceptStandbyResult(resultJson);
     }
 
     private String extract(String json, String key) {
@@ -1212,6 +1221,7 @@ public class VoiceService extends Service {
 
     private void onWakeWord(String heard) {
         if (state == State.SESSION) {
+            if (quietEnding) return;
             boolean wasPlaying = playbackPending()
                     || System.currentTimeMillis() - lastPlaybackAt < 350
                     || !playQueue.isEmpty();
@@ -1220,7 +1230,7 @@ public class VoiceService extends Service {
                 triggerBargeIn();
             }
             synchronized (wakeTurn) {
-                if (state != State.SESSION || !setupComplete) return;
+                if (state != State.SESSION || !setupComplete || quietEnding) return;
                 long now = SystemClock.elapsedRealtime();
                 wakeTurn.address(now);
                 sessionInputOpen = wakeTurn.openTurn(now);
@@ -1343,6 +1353,10 @@ public class VoiceService extends Service {
     }
 
     private void startSession(boolean addressed) {
+        startSession(addressed, false, addressed);
+    }
+
+    private void startSession(boolean addressed, boolean reopenInput, boolean greet) {
         if (shuttingDown || !audioReady || state != State.WAKE) return;
         String base = ServerAddress.resolve(prefs.getString("vercel_url", ""));
         String secret = prefs.getString("device_secret", "").trim();
@@ -1360,9 +1374,11 @@ public class VoiceService extends Service {
             if (addressed) wakeTurn.address(now);
             if (wakeTurn.remaining(now) == 0) return;
             wakeTurn.closeTurn();
-            firstAddressedTurn = addressed;
+            firstAddressedTurn = addressed || reopenInput;
+            reconnectWithoutGreeting = !greet;
         }
         sessionEndRequested = false;
+        quietEnding = false;
         final int gen = ++sessionGen;
         synchronized (connectAudioLock) {
             if (!wakePending) connectAudio.clear();
@@ -1478,6 +1494,8 @@ public class VoiceService extends Service {
             hadActiveAddress = firstAddressedTurn || wakeTurn.isOpen() || wakeTurn.isAwaitingGreeting();
         }
         boolean keepBuffered = !setupComplete && hadActiveAddress;
+        boolean stillOwesGreeting = firstAddressedTurn && !reconnectWithoutGreeting
+                && !setupComplete;
         setupComplete = false;
         sessionInputOpen = false;
         micLevel = 0f;
@@ -1512,7 +1530,7 @@ public class VoiceService extends Service {
                     if (keepBuffered) wakePending = true;
                 }
                 state = State.WAKE;
-                startSession(hadActiveAddress);
+                startSession(false, hadActiveAddress, stillOwesGreeting);
             }, 1200);
             return;
         }
@@ -1590,7 +1608,7 @@ public class VoiceService extends Service {
     }
 
     private void handleServerMessage(String text, int gen, WebSocket socket) {
-        if (gen != sessionGen || shuttingDown) return;
+        if (gen != sessionGen || shuttingDown || quietEnding) return;
         try {
             JSONObject msg = new JSONObject(text);
             JSONObject resume = msg.optJSONObject("sessionResumptionUpdate");
@@ -1643,6 +1661,7 @@ public class VoiceService extends Service {
                     if (out == null) return;
                     userTurnText.setLength(0);
                     modelTurnText.setLength(0);
+                    userActivityConfirmed = false;
                     endAfterTurn = false;
                     synchronized (wakeTurn) {
                         long now = SystemClock.elapsedRealtime();
@@ -1667,7 +1686,7 @@ public class VoiceService extends Service {
                                 }
                                 long quietMs = trailingQuietBytes * 1000L / (SAMPLE_RATE * 2L);
                                 wakeTurn.recordedBufferedSpeech(now, quietMs);
-                            } else if (!connectingIsResume) {
+                            } else if (!connectingIsResume && !reconnectWithoutGreeting) {
                                 wakeTurn.awaitGreeting(now);
                                 awaitingGreet = true;
                                 sessionInputOpen = false;
@@ -1714,7 +1733,7 @@ public class VoiceService extends Service {
                         }
                         state = State.WAKE;
                         reconnectAttempts++;
-                        startSession(wasOpen);
+                        startSession(false, wasOpen, false);
                     } else {
                         endSession("Máy chủ sắp đóng phiên, em quay lại nghe gọi tên.");
                     }
@@ -1741,8 +1760,39 @@ public class VoiceService extends Service {
                 suppressModelAudio = false;
                 userTurnText.setLength(0);
                 modelTurnText.setLength(0);
+                userActivityConfirmed = false;
+            }
+            JSONObject inT = sc.optJSONObject("inputTranscription");
+            if (inT != null && inT.has("text")) {
+                appendTranscript(userTurnText, inT.getString("text"));
+                publishTranscript("Người dùng: ", userTurnText);
             }
             JSONObject modelTurn = sc.optJSONObject("modelTurn");
+            // A completed input/response boundary is safer than substring matching on a partial.
+            // Inspect it before enqueuing response audio, so a quiet command gets no spoken reply.
+            if ((inT != null && inT.optBoolean("finished", false))
+                    || sc.optBoolean("generationComplete", false)
+                    || sc.optBoolean("turnComplete", false)
+                    || (modelTurn != null && !wasInterrupted)) {
+                String heard = userTurnText.toString();
+                if (StoryInterrupt.quietPhrase(heard)) {
+                    quietEnding = true;
+                    sessionInputOpen = false;
+                    suppressModelAudio = true;
+                    main.postAtFrontOfQueue(() -> {
+                        if (gen == sessionGen && !shuttingDown) {
+                            endSession(wakeStatus());
+                        }
+                    });
+                    return;
+                }
+                if (!userActivityConfirmed) {
+                    synchronized (wakeTurn) {
+                        userActivityConfirmed = wakeTurn.confirmUserSpeech(
+                                SystemClock.elapsedRealtime(), heard);
+                    }
+                }
+            }
             if (modelTurn != null && !wasInterrupted) {
                 JSONArray parts = modelTurn.optJSONArray("parts");
                 if (parts != null) {
@@ -1779,12 +1829,6 @@ public class VoiceService extends Service {
                     }
                 }
             }
-            JSONObject inT = sc.optJSONObject("inputTranscription");
-            if (inT != null && inT.has("text")) {
-                String t = inT.getString("text");
-                appendTranscript(userTurnText, t);
-                publishTranscript("Người dùng: ", userTurnText);
-            }
             JSONObject outT = sc.optJSONObject("outputTranscription");
             if (outT != null && outT.has("text")) {
                 appendTranscript(modelTurnText, outT.getString("text"));
@@ -1798,14 +1842,13 @@ public class VoiceService extends Service {
                 }
                 if (!greeting) {
                     // Hội thoại liên tục: trả lời xong tự mở mic nghe câu tiếp,
-                    // không bắt gọi tên lại mỗi lượt (phiên tự ngủ sau 5 phút im).
+                    // Không bắt gọi tên lại; việc tự mở lượt không gia hạn phiên.
                     synchronized (wakeTurn) {
-                        long nowMono = SystemClock.elapsedRealtime();
-                        wakeTurn.address(nowMono);
-                        sessionInputOpen = wakeTurn.openTurn(nowMono);
+                        sessionInputOpen = wakeTurn.openTurn(SystemClock.elapsedRealtime());
                     }
                     main.post(() -> {
-                        if (!shuttingDown && gen == sessionGen && state == State.SESSION) {
+                        if (!shuttingDown && gen == sessionGen && state == State.SESSION
+                                && sessionInputOpen) {
                             setStatus("Em nghe đây");
                         }
                     });
@@ -1830,6 +1873,7 @@ public class VoiceService extends Service {
                 }
                 userTurnText.setLength(0);
                 modelTurnText.setLength(0);
+                userActivityConfirmed = false;
                 if (!userSaid.isEmpty()) {
                     Db.get(this).addChat(SpeakerHint.chatRole(speakerAddress), userSaid);
                 }
@@ -1866,7 +1910,11 @@ public class VoiceService extends Service {
 
     private void scheduleStoryContinuation(int gen) {
         main.postDelayed(() -> {
-            if (gen != sessionGen || state != State.SESSION || ws == null || !storyMode || storyHalted) return;
+            if (gen != sessionGen || state != State.SESSION || quietEnding
+                    || ws == null || !storyMode || storyHalted) return;
+            synchronized (wakeTurn) {
+                if (wakeTurn.remaining(SystemClock.elapsedRealtime()) == 0) return;
+            }
             int buffered;
             synchronized (playbackQueueLock) {
                 buffered = queuedPlaybackBytes;
@@ -1924,7 +1972,7 @@ public class VoiceService extends Service {
     private final Object playbackQueueLock = new Object();
     private final ConnectAudioBuffer liveOnset = new ConnectAudioBuffer(
             SAMPLE_RATE * 2 * 320 / 1000, SAMPLE_RATE * 2 * 150 / 1000,
-            SAMPLE_RATE * 2 * 40 / 1000);
+            SAMPLE_RATE * 2 * 80 / 1000);
 
     private boolean playbackPending() {
         AudioTrack output = track;
@@ -2003,6 +2051,10 @@ public class VoiceService extends Service {
     /** Hội thoại hai chiều như cuộc gọi: trong phiên mic mở liên tục,
         cổng nhiễu/vọng loa trong sendAudioChunk lo phần lọc. */
     private void processLiveMic(byte[] buf, int n) {
+        if (quietEnding) return;
+        synchronized (wakeTurn) {
+            if (wakeTurn.remaining(SystemClock.elapsedRealtime()) == 0) return;
+        }
         if (state == State.SESSION && setupComplete && !ttsSpeaking) {
             boolean readyToStream = true;
             synchronized (wakeTurn) {
@@ -2020,8 +2072,7 @@ public class VoiceService extends Service {
                         readyToStream = false;
                     }
                 } else if (!wakeTurn.isOpen()) {
-                    wakeTurn.address(now);
-                    wakeTurn.openTurn(now);
+                    readyToStream = wakeTurn.openTurn(now);
                 }
                 sessionInputOpen = readyToStream && wakeTurn.isOpen();
             }
@@ -2080,7 +2131,6 @@ public class VoiceService extends Service {
                     boolean opened;
                     synchronized (wakeTurn) {
                         long nowMono = SystemClock.elapsedRealtime();
-                        wakeTurn.address(nowMono);
                         opened = wakeTurn.openTurn(nowMono);
                         sessionInputOpen = opened;
                         liveOnset.clear();
@@ -2198,7 +2248,7 @@ public class VoiceService extends Service {
     private void sendAudioChunk(byte[] buf, int n) {
         WebSocket socket = ws;
         int gen = sessionGen;
-        if (socket == null) return;
+        if (socket == null || quietEnding) return;
         if (audioSessionGen != gen) {
             audioSessionGen = gen;
             clearBargeOnset();
@@ -2248,20 +2298,18 @@ public class VoiceService extends Service {
                     echoBaseline = Math.max(600.0, echoBaseline * 0.995);
                 }
             }
-            // Đừng gửi lại một phần onset trước khi đã xác nhận; sẽ phát lại theo thứ tự.
+            boolean alreadySent;
+            synchronized (wakeTurn) {
+                alreadySent = wakeTurn.hasSentAudio();
+            }
+            // Chặn rung trầm trước khi mở luồng; không cắt nguyên âm giọng trầm giữa câu.
             boolean silence = bargeOnsetBytes > 0 || AudioGate.replaceWithSilence(
-                    modelSpeaking, suppressModelAudio, 0, r, echoBaseline, gate);
+                    modelSpeaking, suppressModelAudio, 0, r, echoBaseline, gate)
+                    || (!alreadySent && !modelSpeaking && !AudioGate.hasSpeechBandEnergy(buf, n));
             micLevel = (!silence && !overPlayback)
                     ? (float) Math.min(1.0, Math.max(0.08, r / 3500.0))
                     : micLevel * 0.72f;
             if (micLevel < 0.02f) micLevel = 0f;
-            boolean alreadySent;
-            synchronized (wakeTurn) {
-                alreadySent = wakeTurn.hasSentAudio();
-                if (!silence && !overPlayback) {
-                    wakeTurn.address(SystemClock.elapsedRealtime());
-                }
-            }
             if (!alreadySent) {
                 if (overPlayback) {
                     liveOnset.clear();
@@ -2334,11 +2382,11 @@ public class VoiceService extends Service {
             main.removeCallbacks(sleepWhenIdle);
             main.postDelayed(sleepWhenIdle, remaining);
         } else if (state == State.SESSION && playbackPending()) {
-            // Không cắt ngang câu Ly Ly đang đọc ở phút thứ 5; chờ nói hết câu rồi đóng.
+            // Không cắt ngang câu Ly Ly đang đọc ở phút thứ 3; chờ nói hết câu rồi đóng.
             main.removeCallbacks(sleepWhenIdle);
             main.postDelayed(sleepWhenIdle, 1000L);
         } else {
-            endSession("Đã đóng phiên sau 5 phút. Gọi “Ly Ly” để mở lại.");
+            endSession("Đã đóng phiên sau 3 phút. Gọi “Ly Ly” để mở lại.");
         }
     }
 

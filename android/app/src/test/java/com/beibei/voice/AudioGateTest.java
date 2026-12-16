@@ -76,4 +76,21 @@ public class AudioGateTest {
         assertTrue("liveGain does not boost pure room noise",
                 AudioGate.liveGain(80.0, floor) == 1.0);
     }
+    @Test public void quietVoiceBandPassesButFanRumbleDoesNot() {
+        byte[] voice = tone(180, 180);
+        byte[] fan = tone(55, 1900);
+        assertTrue(AudioGate.hasSpeechBandEnergy(voice, voice.length));
+        assertFalse(AudioGate.hasSpeechBandEnergy(fan, fan.length));
+        assertFalse(AudioGate.hasSpeechBandEnergy(new byte[640], 640));
+    }
+
+    private static byte[] tone(int hz, int peak) {
+        byte[] pcm = new byte[640];
+        for (int i = 0; i < pcm.length / 2; i++) {
+            int sample = (int) (peak * Math.sin(2 * Math.PI * hz * i / 16000));
+            pcm[2*i] = (byte) sample;
+            pcm[2*i+1] = (byte) (sample >> 8);
+        }
+        return pcm;
+    }
 }
