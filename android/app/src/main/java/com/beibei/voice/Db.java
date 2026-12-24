@@ -143,11 +143,15 @@ public class Db extends SQLiteOpenHelper {
         f.setTimeZone(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
         int chars = 0;
         while (c.moveToNext()) {
-            String line = "[" + f.format(new Date(c.getLong(c.getColumnIndexOrThrow("ts")))) + "] "
-                    + c.getString(c.getColumnIndexOrThrow("role")) + ": "
-                    + c.getString(c.getColumnIndexOrThrow("text"));
-            if (chars + line.length() > 3000) break;
-            chars += line.length();
+            String prefix = "[" + f.format(new Date(c.getLong(c.getColumnIndexOrThrow("ts")))) + "] "
+                    + c.getString(c.getColumnIndexOrThrow("role")) + ": ";
+            // A single long narrated reply must not empty the whole history. Keep the
+            // opening and latest details of each long message, and room for prior exchanges.
+            int budget = Math.min(900, 3000 - chars - prefix.length() - 1);
+            if (budget < 100) break;
+            String line = prefix + StoryPlayback.contextExcerpt(
+                    c.getString(c.getColumnIndexOrThrow("text")), budget);
+            chars += line.length() + 1;
             lines.add(line);
         }
         c.close();

@@ -18,6 +18,8 @@ final class WakeTurnGate {
     private long greetingAt = -1;
     private boolean greetingComplete;
     private long addressedAt = -1;
+    // Courtesy window only for a user-requested, bounded story; ordinary idle remains 3 min.
+    private long storyUntil = -1;
     private long openedAt = -1;
     private long speechAt = -1;
     private boolean sentAudio;
@@ -117,12 +119,25 @@ final class WakeTurnGate {
         return flush;
     }
 
+    void protectStory(long until) {
+        if (addressedAt >= 0) storyUntil = until;
+    }
+
+    /** Give an interrupted/completed story only a brief chance for a reply, not another 3 minutes. */
+    boolean finishStory(long now) {
+        if (storyUntil <= now + TURN_LIMIT_MS) return false;
+        storyUntil = now + TURN_LIMIT_MS;
+        return true;
+    }
+
     long remaining(long now) {
-        return addressedAt < 0 ? 0 : Math.max(0, SESSION_IDLE_MS - (now - addressedAt));
+        if (addressedAt < 0) return 0;
+        return Math.max(0, Math.max(SESSION_IDLE_MS - (now - addressedAt), storyUntil - now));
     }
 
     void reset() {
         closeTurn();
         addressedAt = -1;
+        storyUntil = -1;
     }
 }

@@ -19,9 +19,12 @@ public final class StoryInterrupt {
             + "|không cần nữa)" + SUFFIX);
     private static final Pattern RESUME = Pattern.compile(PREFIX
             + "(?:thôi nhé )?kể tiếp(?: (?:câu chuyện|chuyện|truyện))?" + SUFFIX);
+    private static final String STORY_OBJECT = "(?:một )?(?:câu )?(?:chuyện|truyện)";
     private static final Pattern START = Pattern.compile(PREFIX
-            + "(?:kể(?: cho (?:anh|chị|bé|em|con|mọi người)(?: nghe)?)? (?:một )?(?:câu )?(?:chuyện|truyện)"
-            + "|kể chuyện|đọc truyện|kể một câu chuyện)(?: .*)?");
+            + "(?:(?:có thể |nhờ em )?(?:kể(?:(?: cho)? (?:anh|chị|bé|em|con|mọi người)(?: nghe)?)? "
+            + STORY_OBJECT + "|đọc truyện)"
+            + "|(?:(?:anh|chị|em|bé|con|mình|tôi) )?(?:muốn|thích) "
+            + "(?:nghe (?:(?:em|chị) )?(?:kể )?|(?:em|chị) kể )" + STORY_OBJECT + ")(?: .*)?");
 
     private StoryInterrupt() {}
 

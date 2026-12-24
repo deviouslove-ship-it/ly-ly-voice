@@ -142,6 +142,18 @@ describe('token setup', () => {
     assert.doesNotMatch(text, /tự nối kể tiếp/);
   });
 
+  test('story mode overrides ordinary brevity, adapts length, and avoids recycling previous plots', () => {
+    const instruction = buildSetup('Callirrhoe', '').systemInstruction.parts[0].text;
+    assert.match(instruction, /Chỉ trả lời ngắn gọn.*câu hỏi thông thường/);
+    assert.match(instruction, /khoảng 4–6 phút/);
+    assert.match(instruction, /nêu số phút\/từ cụ thể, ưu tiên yêu cầu đó/);
+    assert.match(instruction, /mỗi lượt khoảng 150–250 từ/);
+    assert.match(instruction, /không mở truyện khác hoặc kể lại phần trước/);
+    assert.match(instruction, /sáng tạo một cốt truyện mới/);
+    assert.match(instruction, /không dựa vào nhật ký cũ để kể lại truyện đã nghe/);
+    assert.match(instruction, /kết thúc thật sự.*Hết truyện/);
+  });
+
   test('answers directly during active sessions and stays quiet only for clear TV or echo', () => {
     const instruction = buildSetup('Callirrhoe', '').systemInstruction.parts[0].text;
     assert.match(instruction, /mọi câu nói của người đối thoại đều hướng tới em: em luôn trả lời/);

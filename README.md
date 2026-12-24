@@ -78,7 +78,13 @@ Xong việc khoảng 6 giây màn hình tự đóng về tối để tránh lưu
   mà không cần gọi lại. Khi phiên đóng, Vosk chỉ dò tên trên máy và không
   chuyển âm thanh chờ lên Gemini.
 - Sau 3 phút không có lời nói được nhận diện, app đóng phiên Gemini. Tiếng
-  động, câu trả lời của Ly Ly và tự nối mạng không tự gia hạn đồng hồ.
+  động, câu trả lời thông thường của Ly Ly và tự nối mạng không tự gia hạn
+  đồng hồ. Ngoại lệ duy nhất là truyện dài do người nghe yêu cầu: tự nối
+  những đoạn còn dang dở, giữ cùng mạch truyện, tối đa 15 phút cho một lượt kể.
+  Khi truyện kết thúc/ngắt, phiên trở về cổng chờ thông thường (nếu đã quá
+  3 phút, dành tối đa 20 giây để nghe phản hồi). Không tự nối truyện khi
+  người nghe đổi đề tài, gọi tên để ngắt hoặc nói dừng; chỉ tiếp tục khi
+  người nghe yêu cầu rõ. Không lặp truyện cũ trừ khi được yêu cầu.
 - Trong phiên, nói “Ly Ly im lặng” hoặc “Ly Ly giữ trật tự” để dừng phát và
   trở về chờ tên, không cần chờ Ly Ly nói hết. “Dừng kể” chỉ dừng câu chuyện.
 
