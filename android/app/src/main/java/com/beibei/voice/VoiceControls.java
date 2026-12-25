@@ -24,6 +24,7 @@ final class VoiceControls {
             case LOADING: return "Đang chuẩn bị micro…";
             case STOPPING: return "Đang dừng…";
             case REMINDING: return "Đang nhắc lịch";
+            case STOPPED: return "Bật Ly Ly & nói chuyện";
             default: return "Nói chuyện ngay";
         }
     }

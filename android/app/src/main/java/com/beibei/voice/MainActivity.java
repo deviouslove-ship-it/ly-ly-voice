@@ -64,7 +64,7 @@ public class MainActivity extends Activity {
     private TextView statePillDot, statePillText, quickSummaryView;
     private EditText urlInput, secretInput;
     private BroadcastReceiver receiver;
-    private Button startBtn, stopBtn, talkBtn, ackBtn, snoozeBtn;
+    private Button stopBtn, talkBtn, ackBtn, snoozeBtn;
     private LinearLayout reminderActions, heroCard;
     private TextView micInfoView;
     private View micPermission, batteryPermission, alarmPermission;
@@ -174,18 +174,9 @@ public class MainActivity extends Activity {
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setPadding(0, dp(16), 0, 0);
-        startBtn = primaryBtn("Bật nghe gọi tên");
-        startBtn.setOnClickListener(v -> {
-            if (!hasMic()) { awaitingPermission = VoiceService.ACTION_START_LISTEN; requestMic(); return; }
-            startServiceAction(VoiceService.ACTION_START_LISTEN);
-        });
-        stopBtn = quietBtn("Dừng nghe");
-        stopBtn.setOnClickListener(v -> startServiceAction(VoiceService.ACTION_STOP));
-        actions.addView(startBtn, weightLp(0, 0, dp(6), 0));
-        actions.addView(stopBtn, weightLp(dp(6), 0, 0, 0));
-        root.addView(actions);
-
-        talkBtn = accentOutlineBtn("Nói chuyện ngay");
+        // A single entry point enables wake listening and opens a conversation.
+        // Dừng nghe is a distinct full microphone shutdown.
+        talkBtn = primaryBtn(VoiceControls.talkLabel(State.STOPPED));
         talkBtn.setOnClickListener(v -> {
             State state = VoiceService.state;
             if (VoiceControls.canEndTalk(state)) {
@@ -200,7 +191,11 @@ public class MainActivity extends Activity {
                 startServiceAction(VoiceService.ACTION_TALK);
             }
         });
-        root.addView(talkBtn, fullLp(0, dp(10), 0, 0));
+        stopBtn = quietBtn("Dừng nghe");
+        stopBtn.setOnClickListener(v -> startServiceAction(VoiceService.ACTION_STOP));
+        actions.addView(talkBtn, weightLp(0, 0, dp(6), 0));
+        actions.addView(stopBtn, weightLp(dp(6), 0, 0, 0));
+        root.addView(actions);
 
         // Khối xác nhận nhắc lịch nổi bật khi chuông đang reo
         reminderActions = new LinearLayout(this);
@@ -419,7 +414,7 @@ public class MainActivity extends Activity {
             heroBorder = CARD_LINE;
         } else {
             dotHex = "#8C7394";
-            pillLabel = "ĐÃ DỪNG";
+            pillLabel = st == State.STOPPING ? "ĐANG DỪNG" : "ĐÃ DỪNG";
             heroBorder = "#312339";
         }
         statePillDot.setTextColor(Color.parseColor(dotHex));
@@ -439,8 +434,8 @@ public class MainActivity extends Activity {
         }
 
         boolean ready = pendingAction == null;
-        enable(startBtn, ready && VoiceControls.canStart(st));
-        enable(stopBtn, ready && VoiceControls.canStop(st));
+        // STOP remains available while start/connect is pending.
+        enable(stopBtn, VoiceControls.canStop(st) && !VoiceService.ACTION_STOP.equals(pendingAction));
         enable(talkBtn, ready && (VoiceControls.canTalk(st) || VoiceControls.canEndTalk(st)));
         String talkLabel = VoiceControls.talkLabel(st);
         if (!talkLabel.contentEquals(talkBtn.getText())) talkBtn.setText(talkLabel);
@@ -587,7 +582,7 @@ public class MainActivity extends Activity {
     }
 
     private void startServiceAction(String action) {
-        if (pendingAction != null) return;
+        if (pendingAction != null && !VoiceService.ACTION_STOP.equals(action)) return;
         pendingFrom = VoiceService.state;
         pendingStatus = VoiceService.lastStatus;
         if (sendServiceAction(action)) {

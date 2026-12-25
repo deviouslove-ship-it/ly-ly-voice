@@ -121,6 +121,9 @@ public class VoiceService extends Service {
     private boolean modelLoading;
     static volatile boolean sessionInputOpen;
     private boolean audioStarting;
+    private volatile boolean recoveringCapture;
+    private long lastCaptureRecoveryAt;
+    private int captureRecoveryAttempts;
     private volatile boolean micChangePending;
     private final Runnable syncTick = this::syncLoop;
     private Recognizer recognizer;        // nghe gọi tên, ngữ pháp giới hạn cụm kích hoạt
@@ -135,6 +138,10 @@ public class VoiceService extends Service {
     private final StoryPlayback story = new StoryPlayback();
     // Assigned when the first input transcription fragment arrives. A barge-in invalidates it.
     private int storyInputTicket = -1;
+    private volatile int storyRecoveryTicket;
+    private final ResponseWatchdog responseWatchdog = new ResponseWatchdog();
+    private volatile long connectStartedAt;
+    private volatile long firstSpeechAt;
     /** Phiên đang nối có khôi phục hội thoại cũ hay không. */
     private volatile boolean connectingIsResume = false;
     private volatile AudioRecord recorder;
@@ -571,7 +578,7 @@ public class VoiceService extends Service {
         }
         modelLoading = true;
         main.postDelayed(() -> {
-            if (modelLoading && state == State.LOADING && !shuttingDown) {
+            if (modelLoading && !shuttingDown && !audioReady) {
                 listenFailed("Nạp bộ nghe quá lâu. Bấm Bật nghe để thử lại.");
             }
         }, 60_000L);
@@ -668,13 +675,19 @@ public class VoiceService extends Service {
                     if (state == State.LOADING) {
                         state = State.WAKE;
                         setStatus(wakeStatus());
+                    } else if (state == State.SESSION) {
+                        setStatus("Micro đã khôi phục — em nghe đây");
                     }
                     startPendingTalk();
                 });
                 audioLoop();
             } catch (RuntimeException e) {
                 Log.w(TAG, "Luồng micro dừng ngoài dự kiến", e);
-                if (!shuttingDown) main.post(() -> listenFailed("Micro không ghi được. Anh thử bật lại."));
+                if (!shuttingDown && !recoveringCapture) main.post(() -> {
+                    if (audioReady && prefs.getBoolean("listening_enabled", false)
+                            && state != State.REMINDING) recoverCapture();
+                    else if (!recoveringCapture) listenFailed("Micro không ghi được. Anh thử bật lại.");
+                });
             } finally {
                 audioRunning = false;
                 releaseRecorder();
@@ -956,33 +969,54 @@ public class VoiceService extends Service {
             if (prefs.getBoolean("listening_enabled", false)) {
                 holdListenLocks();
                 long stale = SystemClock.elapsedRealtime() - lastAudioBeatAt;
-                if (lastAudioBeatAt > 0 && stale > 15_000L && state == State.WAKE) {
+                if (audioReady && lastAudioBeatAt > 0 && stale > 15_000L
+                        && (state == State.WAKE || state == State.SESSION || state == State.CONNECTING)) {
                     Log.w(TAG, "Luồng micro treo " + stale + "ms, dựng lại bộ nghe");
-                    lastAudioBeatAt = 0;
-                    audioReady = false;
-                    audioRunning = false;
-                    audioStarting = false;
-                    state = State.LOADING;
-                    Thread stuck = audioThread;
-                    new Thread(() -> {
-                        synchronized (audioLock) {
-                            AudioRecord input = recorder;
-                            if (input != null) try { input.stop(); } catch (RuntimeException ignored) { }
-                        }
-                        if (stuck != null) stuck.interrupt();
-                        main.post(() -> {
-                            if (!shuttingDown && prefs.getBoolean("listening_enabled", false)) {
-                                ensureListening();
-                            }
-                        });
-                    }, "lyly-audio-recover").start();
-                } else if (!audioReady && !audioStarting && !modelLoading) {
+                    recoverCapture();
+                } else if (!recoveringCapture && !audioReady && !audioStarting && !modelLoading) {
                     ensureListening();
                 }
             }
             if (!shuttingDown) main.postDelayed(this, 30_000L);
         }
     };
+
+    private void recoverCapture() {
+        if (shuttingDown || recoveringCapture || state == State.REMINDING
+                || !prefs.getBoolean("listening_enabled", false)) return;
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastCaptureRecoveryAt > 120_000L) captureRecoveryAttempts = 0;
+        lastCaptureRecoveryAt = now;
+        if (++captureRecoveryAttempts > 2) {
+            listenFailed("Micro không ổn định sau hai lần tự khôi phục. Đã dừng nghe.");
+            return;
+        }
+        recoveringCapture = true;
+        audioReady = false;
+        audioRunning = false;
+        audioStarting = true;
+        lastAudioBeatAt = 0;
+        setStatus("Đang khôi phục micro…");
+        final Thread previous = audioThread;
+        new Thread(() -> {
+            synchronized (audioLock) {
+                AudioRecord input = recorder;
+                if (input != null) try { input.stop(); } catch (RuntimeException ignored) { }
+            }
+            if (previous != null) {
+                previous.interrupt();
+                try { previous.join(4000L); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            }
+            final boolean released = previous == null || !previous.isAlive();
+            main.post(() -> {
+                if (shuttingDown || !prefs.getBoolean("listening_enabled", false)) return;
+                recoveringCapture = false;
+                audioStarting = false;
+                if (released) ensureListening();
+                else listenFailed("Micro chưa nhả sau khi thử khôi phục. Đã yêu cầu dừng.");
+            });
+        }, "lyly-audio-recover").start();
+    }
 
     private void audioLoop() {
         short[] samples = new short[SAMPLE_RATE / 50];
@@ -1215,7 +1249,9 @@ public class VoiceService extends Service {
         pendingPitchRate = CaptureChecks.pcmRateForPitch(SAMPLE_RATE, reportedCaptureRate);
         speakerAddress = SpeakerPitch.UNKNOWN;
         resumeHandle = null;
-        startSession(true);
+        // Button press is already an explicit address; do not wait for a
+        // generated greeting before accepting the first spoken request.
+        startSession(true, false, false);
     }
 
     private void onWakeWord(String heard) {
@@ -1378,6 +1414,9 @@ public class VoiceService extends Service {
         }
         sessionEndRequested = false;
         quietEnding = false;
+        connectStartedAt = SystemClock.elapsedRealtime();
+        firstSpeechAt = 0;
+        responseWatchdog.clear();
         final int gen = ++sessionGen;
         synchronized (connectAudioLock) {
             if (!wakePending) connectAudio.clear();
@@ -1393,7 +1432,7 @@ public class VoiceService extends Service {
         final String url = base + "/api/token";
         final String handle = resumeHandle;
         connectingIsResume = handle != null && !handle.isEmpty();
-        if (!connectingIsResume) {
+        if (!connectingIsResume && storyRecoveryTicket == 0) {
             story.reset();
             synchronized (wakeTurn) { wakeTurn.finishStory(SystemClock.elapsedRealtime()); }
         }
@@ -1503,8 +1542,13 @@ public class VoiceService extends Service {
             try { socket.close(1000, "done"); } catch (Exception ignored) { }
         }
         stopPlayback();
-        pauseStory();
-        if (state == State.STOPPED || state == State.REMINDING) return;
+        if (state == State.STOPPED || state == State.REMINDING || shuttingDown) return;
+        // A real disconnect must not silently discard an explicitly requested story.
+        // Interruptions/new user speech invalidate the story and its ticket.
+        if (!story.pending(storyRecoveryTicket, SystemClock.elapsedRealtime())) {
+            storyRecoveryTicket = story.recover(SystemClock.elapsedRealtime(), modelTurnText.toString());
+        }
+        if (storyRecoveryTicket == 0) pauseStory();
         boolean retry = !sessionEndRequested && reconnectAttempts < 2
                 && (state == State.SESSION || state == State.CONNECTING);
         // Hủy token / socket của lượt này trước khi nối lại, để callback muộn không đè phiên mới.
@@ -1534,6 +1578,8 @@ public class VoiceService extends Service {
             return;
         }
         reconnectAttempts = 0;
+        storyRecoveryTicket = 0;
+        pauseStory();
         if (state == State.SESSION || state == State.CONNECTING) state = State.WAKE;
         setStatus(failed
                 ? "Phiên nói chuyện bị ngắt mạng. Em vẫn đang nghe gọi tên."
@@ -1622,6 +1668,8 @@ public class VoiceService extends Service {
                     try { prep.get(400, TimeUnit.MILLISECONDS); } catch (Exception ignored) { }
                 }
                 reconnectAttempts = 0;
+                // Silence from an interrupted old socket must not mute the new session.
+                suppressModelAudio = false;
                 String addr = SpeakerPitch.isCertain(speakerAddress)
                         ? speakerAddress : SpeakerPitch.UNKNOWN;
                 if (speakerPitchHz > 0 && SpeakerPitch.isCertain(addr)) {
@@ -1687,17 +1735,23 @@ public class VoiceService extends Service {
                                 }
                                 long quietMs = trailingQuietBytes * 1000L / (SAMPLE_RATE * 2L);
                                 wakeTurn.recordedBufferedSpeech(now, quietMs);
+                                firstSpeechAt = now;
+                                responseWatchdog.expect(now);
                             } else if (!connectingIsResume && !reconnectWithoutGreeting) {
                                 wakeTurn.awaitGreeting(now);
                                 awaitingGreet = true;
                                 sessionInputOpen = false;
                                 JSONObject greet = new JSONObject();
                                 greet.put("realtimeInput", new JSONObject().put("text", greetText
-                                        + "\nChỉ đáp một tiếng Dạ thật ngắn, rồi im lặng đợi nghe câu tiếp theo."));
+                                        + "\nChào bằng một câu tự nhiên, rõ dấu tiếng Việt: Dạ, em nghe đây ạ. Đừng đọc ngữ cảnh hoặc chỉ nói một âm đơn lẻ. Sau đó nghe người dùng."));
                                 if (!out.send(greet.toString())) {
                                     main.post(() -> failAndMaybeReconnect(gen, out, true));
                                     return;
                                 }
+                            } else if (!sendContextSilent(out, greetText
+                                    + "\n(Người dùng chủ động mở hội thoại. Nghe ngay, không tự phát lời chào trước câu hỏi.)")) {
+                                main.post(() -> failAndMaybeReconnect(gen, out, true));
+                                return;
                             }
                         }
                         firstAddressedTurn = false;
@@ -1707,8 +1761,17 @@ public class VoiceService extends Service {
                     state = State.SESSION;
                 }
                 final boolean waitingGreetFinal = awaitingGreet;
+                Log.i(TAG, "live_setup_ms=" + (SystemClock.elapsedRealtime() - connectStartedAt));
+                main.post(() -> watchConversationResponse(gen));
+                final int recoverTicket = storyRecoveryTicket;
+                storyRecoveryTicket = 0;
                 main.post(() -> {
                     if (gen == sessionGen && state == State.SESSION) {
+                        if (recoverTicket != 0 && story.pending(recoverTicket, SystemClock.elapsedRealtime())) {
+                            setStatus("Đã nối lại — tiếp tục câu chuyện");
+                            scheduleStoryContinuation(gen, recoverTicket);
+                            return;
+                        }
                         if (sessionInputOpen) setStatus("Đã kết nối — em nghe đây");
                         else if (waitingGreetFinal) setStatus("Đã kết nối — đang chào…");
                         else setStatus("Đã kết nối · gọi “Ly Ly” để nói tiếp");
@@ -1719,30 +1782,13 @@ public class VoiceService extends Service {
             if (msg.has("goAway")) {
                 main.post(() -> {
                     if (gen != sessionGen) return;
-                    if (resumeHandle != null && reconnectAttempts < 2 && !sessionEndRequested) {
-                        pauseStory();
-                        sessionGen++;
-                        setupComplete = false;
-                        WebSocket old = ws;
-                        ws = null;
-                        if (old != null) {
-                            try { old.close(1000, "goAway"); } catch (Exception ignored) { }
-                        }
-                        stopPlayback();
-                        boolean wasOpen;
-                        synchronized (wakeTurn) {
-                            wasOpen = wakeTurn.isOpen() || wakeTurn.isAwaitingGreeting();
-                        }
-                        state = State.WAKE;
-                        reconnectAttempts++;
-                        startSession(false, wasOpen, false);
-                    } else {
-                        endSession("Máy chủ sắp đóng phiên, em quay lại nghe gọi tên.");
-                    }
+                    // Same bounded reconnect path as transport failures; retain pending story.
+                    if (!sessionEndRequested) failAndMaybeReconnect(gen, ws, false);
                 });
                 return;
             }
             if (msg.has("toolCall")) {
+                responseWatchdog.progress(SystemClock.elapsedRealtime());
                 isThinking = true;
                 handleToolCall(msg.getJSONObject("toolCall"), gen);
                 return;
@@ -1751,6 +1797,8 @@ public class VoiceService extends Service {
             if (sc == null) return;
             boolean wasInterrupted = sc.optBoolean("interrupted", false);
             if (wasInterrupted) {
+                responseWatchdog.clear();
+                firstSpeechAt = 0;
                 // Server-confirmed interruption invalidates pending narration and old transcript.
                 interruptStory();
                 // Vọng loa trong cửa sổ chào không được xóa tiếng đang phát.
@@ -1771,6 +1819,7 @@ public class VoiceService extends Service {
             if (inT != null && inT.has("text")) {
                 if (userTurnText.length() == 0) storyInputTicket = story.callerTicket();
                 appendTranscript(userTurnText, inT.getString("text"));
+                if (!userTurnText.toString().trim().isEmpty()) responseWatchdog.expect(SystemClock.elapsedRealtime());
                 publishTranscript("Người dùng: ", userTurnText);
             }
             JSONObject modelTurn = sc.optJSONObject("modelTurn");
@@ -1809,6 +1858,13 @@ public class VoiceService extends Service {
                             if (suppressModelAudio) continue;
                             byte[] pcm = Base64.decode(inline.getString("data"), Base64.DEFAULT);
                             if (!enqueuePlayback(pcm, gen)) return;
+                            long speechAt = firstSpeechAt;
+                            if (speechAt > 0) {
+                                firstSpeechAt = 0;
+                                Log.i(TAG, "speech_to_first_audio_ms=" + (SystemClock.elapsedRealtime() - speechAt));
+                            }
+                            story.progress(SystemClock.elapsedRealtime());
+                            responseWatchdog.progress(SystemClock.elapsedRealtime());
                             isThinking = false;
                             queuedAnyAudio = true;
                         }
@@ -1838,9 +1894,13 @@ public class VoiceService extends Service {
             JSONObject outT = sc.optJSONObject("outputTranscription");
             if (outT != null && outT.has("text")) {
                 appendTranscript(modelTurnText, outT.getString("text"));
+                story.progress(SystemClock.elapsedRealtime());
+                responseWatchdog.progress(SystemClock.elapsedRealtime());
                 publishTranscript("Ly Ly: ", modelTurnText);
             }
             if (sc.optBoolean("turnComplete", false)) {
+                responseWatchdog.clear();
+                firstSpeechAt = 0;
                 final boolean greeting;
                 synchronized (wakeTurn) {
                     greeting = wakeTurn.isAwaitingGreeting();
@@ -1885,10 +1945,14 @@ public class VoiceService extends Service {
                 modelTurnText.setLength(0);
                 storyInputTicket = -1;
                 userActivityConfirmed = false;
-                if (!userSaid.isEmpty()) {
-                    Db.get(this).addChat(SpeakerHint.chatRole(speakerAddress), userSaid);
+                // History storage is auxiliary: a locked/corrupt database must not
+                // prevent the audio/story state machine from completing this turn.
+                try {
+                    if (!userSaid.isEmpty()) Db.get(this).addChat(SpeakerHint.chatRole(speakerAddress), userSaid);
+                    if (!modelSaid.isEmpty()) Db.get(this).addChat("Ly Ly", modelSaid);
+                } catch (RuntimeException e) {
+                    Log.w(TAG, "Không lưu được nhật ký lượt nói", e);
                 }
-                if (!modelSaid.isEmpty()) Db.get(this).addChat("Ly Ly", modelSaid);
                 if (endAfterTurn) {
                     scheduleEndAfterPlayback(gen, SystemClock.elapsedRealtime() + 12_000L);
                 } else if (story.active(now)) {
@@ -1944,7 +2008,12 @@ public class VoiceService extends Service {
                 boolean sendFailed;
                 synchronized (story) {
                     // Keep claim and non-blocking WebSocket send ordered against pause.
-                    if (suppressModelAudio || gen != sessionGen) return;
+                    if (gen != sessionGen) return;
+                    if (suppressModelAudio) {
+                        // The caller interrupted, so cancel this ticket instead of leaving it pending.
+                        story.pause();
+                        return;
+                    }
                     String instruction = story.claim(ticket, SystemClock.elapsedRealtime());
                     if (instruction == null) return;
                     JSONObject cont = new JSONObject();
@@ -1952,17 +2021,45 @@ public class VoiceService extends Service {
                     WebSocket socket = ws;
                     sendFailed = socket == null || !socket.send(cont.toString());
                 }
-                if (sendFailed) pauseStory();
-            } catch (Exception ignored) { pauseStory(); }
+                if (sendFailed) failAndMaybeReconnect(gen, ws, true);
+                else watchStoryResponse(gen, ticket);
+            } catch (Exception ignored) { failAndMaybeReconnect(gen, ws, true); }
         }, 400L);
     }
 
+    private void watchConversationResponse(int gen) {
+        if (shuttingDown || gen != sessionGen || state != State.SESSION) return;
+        if (!playbackPending() && responseWatchdog.stalled(SystemClock.elapsedRealtime())) {
+            setStatus("Phiên chậm phản hồi, em đang kết nối lại…");
+            responseWatchdog.clear();
+            failAndMaybeReconnect(gen, ws, true);
+            return;
+        }
+        main.postDelayed(() -> watchConversationResponse(gen), 5_000L);
+    }
+
+    private void watchStoryResponse(int gen, int ticket) {
+        main.postDelayed(() -> {
+            long now = SystemClock.elapsedRealtime();
+            if (shuttingDown || gen != sessionGen || state != State.SESSION
+                    || !story.awaiting(ticket, now)) return;
+            if (!playbackPending() && story.stalled(ticket, now)) {
+                setStatus("Đoạn kể bị gián đoạn, em đang nối lại…");
+                failAndMaybeReconnect(gen, ws, true);
+                return;
+            }
+            watchStoryResponse(gen, ticket);
+        }, 5_000L);
+    }
+
     private void pauseStory() {
+        storyRecoveryTicket = 0;
         story.pause();
         finishStoryGrace();
     }
 
     private void interruptStory() {
+        storyRecoveryTicket = 0;
         story.interrupt();
         finishStoryGrace();
     }
@@ -2362,8 +2459,11 @@ public class VoiceService extends Service {
                         }
                     }
                     speechHangoverFrames = SPEECH_HANGOVER_FRAMES;
+                    long sentAt = SystemClock.elapsedRealtime();
+                    firstSpeechAt = sentAt;
+                    responseWatchdog.expect(sentAt);
                     synchronized (wakeTurn) {
-                        wakeTurn.recorded(SystemClock.elapsedRealtime(), true);
+                        wakeTurn.recorded(sentAt, true);
                     }
                 }
                 return;
@@ -2371,6 +2471,7 @@ public class VoiceService extends Service {
             byte[] frameToQueue;
             if (!silence) {
                 speechHangoverFrames = SPEECH_HANGOVER_FRAMES;
+                responseWatchdog.progress(SystemClock.elapsedRealtime());
                 frameToQueue = normalizeLiveGain(buf, n, r, noiseFloor);
             } else if (!overPlayback && speechHangoverFrames > 0) {
                 // Giữ nguyên 240ms đuôi phụ âm cuối câu rồi mới gửi im lặng sạch cho VAD Gemini.
@@ -2439,6 +2540,7 @@ public class VoiceService extends Service {
         }
         sessionEndRequested = true;
         resumeHandle = null;
+        storyRecoveryTicket = 0;
         story.reset();
         clearRecentPcm();
         reconnectAttempts = 0;
@@ -3402,6 +3504,8 @@ public class VoiceService extends Service {
         remindGen++;
         ttsGen++;
         state = State.STOPPING;
+        storyRecoveryTicket = 0;
+        story.reset();
         pendingTalk = false;
         wakePending = false;
         setConfirmListening(false);
@@ -3442,8 +3546,14 @@ public class VoiceService extends Service {
                 }
                 if (capture != null) {
                     capture.interrupt();
-                    try { capture.join(1200L); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-                    // The capture worker owns native release even if a HAL blocks.
+                    // Do not report STOPPED or permit restart until the actual
+                    // capture owner has released native AudioRecord and recognizers.
+                    try {
+                        while (capture.isAlive()) {
+                            capture.join(1000L);
+                            if (capture.isAlive()) capture.interrupt();
+                        }
+                    } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
                 } else {
                     closeRecognizers();
                 }

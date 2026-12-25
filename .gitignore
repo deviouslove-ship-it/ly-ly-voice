@@ -7,3 +7,4 @@ toolchain/
 local.properties
 .vercel/
 android/app/src/main/assets/model-vn/
+android/.gradle/

@@ -7,6 +7,7 @@ import static com.beibei.voice.VoiceControls.State.*;
 public class VoiceControlsTest {
     @Test public void stoppedCanStartButCannotSendAStopOrEndCommand() {
         assertTrue(VoiceControls.canStart(STOPPED));
+        assertEquals("Bật Ly Ly & nói chuyện", VoiceControls.talkLabel(STOPPED));
         assertTrue(VoiceControls.canTalk(STOPPED));
         assertFalse(VoiceControls.canStop(STOPPED));
         assertFalse(VoiceControls.canEndTalk(STOPPED));

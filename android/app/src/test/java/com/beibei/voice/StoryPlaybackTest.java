@@ -111,6 +111,51 @@ public class StoryPlaybackTest {
         gate.reset();
         assertEquals(0, gate.remaining(later+2));
     }
+    @Test public void stalledContinuationCanRecoverSameStoryOnlyTwice() {
+        StoryPlayback story = new StoryPlayback();
+        story.start("kể chuyện dài về con chim", 100);
+        int t = story.complete("Con chim bay qua núi.", 200);
+        assertNotNull(story.claim(t, 300));
+        assertFalse(story.stalled(t, 300 + StoryPlayback.RESPONSE_STALL_MS - 1));
+        story.progress(1000);
+        assertFalse(story.stalled(t, 1000 + StoryPlayback.RESPONSE_STALL_MS - 1));
+        assertTrue(story.stalled(t, 1000 + StoryPlayback.RESPONSE_STALL_MS));
+        int r = story.recover(36001, "");
+        assertNotEquals(0, r);
+        assertFalse(story.awaiting(t, 36002));
+        String continuation = story.claim(r, 36002);
+        assertTrue(continuation.contains("con chim"));
+        assertTrue(continuation.contains("Con chim bay qua núi"));
+        int second = story.recover(73000, "Chim gặp bạn mới.");
+        assertTrue(story.claim(second, 73001).contains("Chim gặp bạn mới"));
+        assertEquals(0, story.recover(110000, ""));
+    }
+
+    @Test public void missingTranscriptAfterValidSegmentRecoversButDoesNotLoopForever() {
+        StoryPlayback story = new StoryPlayback();
+        story.start("kể chuyện", 1);
+        int t = story.complete("Một đoạn rõ ràng.", 2);
+        story.claim(t, 3);
+        for (int i = 0; i < 2; i++) {
+            t = story.complete("", 4 + i * 2);
+            assertNotEquals(0, t);
+            assertNotNull(story.claim(t, 5 + i * 2));
+        }
+        assertEquals(0, story.complete("", 9));
+    }
+
+    @Test public void stoppingInvalidatesReconnectAndWatchdogTickets() {
+        StoryPlayback story = new StoryPlayback();
+        story.start("kể chuyện", 1);
+        int ticket = story.complete("Một phần", 2);
+        story.claim(ticket, 3);
+        int recover = story.recover(4, "");
+        story.interrupt();
+        assertNull(story.claim(recover, 5));
+        assertFalse(story.awaiting(ticket, 40000));
+        assertEquals(0, story.recover(40001, ""));
+    }
+
     @Test public void longHistoryKeepsOpeningAndLatestDetailsWithinBudget() {
         String source = "mở đầu" + " tình tiết".repeat(500) + " kết thúc";
         String excerpt = StoryPlayback.contextExcerpt(source, 900);

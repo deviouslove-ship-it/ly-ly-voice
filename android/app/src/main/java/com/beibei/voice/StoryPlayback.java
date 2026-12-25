@@ -25,11 +25,20 @@ final class StoryPlayback {
     private final Set<String> seenSegments = new HashSet<>();
     private boolean earlyEnding;
     private boolean rescuedEarlyEnding;
+    // Recover a disconnected continuation at most twice, preserving the same story.
+    private int recoveries;
+    private String originalRequest = "";
+    private String latestSegment = "";
+    private boolean recovering;
+    private int inFlightTicket;
+    private long lastProgress;
+    static final long RESPONSE_STALL_MS = 35_000L;
 
     synchronized void start(String request, long now) {
         reset();
         active = true;
         deadline = now + MAX_STORY_MS;
+        originalRequest = request == null ? "" : request;
         minimumWords = targetWords(request);
         remainingParts = MAX_CONTINUATIONS;
     }
@@ -47,6 +56,8 @@ final class StoryPlayback {
     synchronized void pause() {
         active = false;
         pending = false;
+        inFlightTicket = 0;
+        recovering = false;
         generation++;
     }
 
@@ -69,6 +80,9 @@ final class StoryPlayback {
         seenSegments.clear();
         earlyEnding = false;
         rescuedEarlyEnding = false;
+        recoveries = 0;
+        originalRequest = latestSegment = "";
+        lastProgress = 0;
     }
 
     synchronized boolean active(long now) {
@@ -88,10 +102,20 @@ final class StoryPlayback {
         if (minimumWords == 0) { pause(); return 0; }
         // Null/empty output and exact repeated segments are not evidence of progress.
         String normalized = StoryInterrupt.normalize(transcript);
-        if (normalized.isEmpty() || !seenSegments.add(normalized)) {
+        if (normalized.isEmpty()) {
+            // A missing output transcript can follow an otherwise valid continuation.
+            // Try at most twice from the last confirmed segment rather than going mute.
+            int retry = recover(now, "");
+            if (retry != 0) return retry;
             pause();
             return 0;
         }
+        if (!seenSegments.add(normalized)) {
+            pause();
+            return 0;
+        }
+        inFlightTicket = 0;
+        latestSegment = contextExcerpt(transcript, 1400);
         words += normalized.split(" ").length;
         boolean finished = FINISHED.matcher(normalized).find();
         if (finished && (words >= minimumWords || rescuedEarlyEnding)) {
@@ -114,9 +138,16 @@ final class StoryPlayback {
         if (!pending(ticket, now)) return null;
         pending = false;
         remainingParts--;
+        inFlightTicket = ticket;
+        lastProgress = now;
         int missing = Math.max(0, minimumWords - words);
         String instruction = "(Tiếp nối đúng truyện vừa kể với cùng nhân vật và tình tiết, không bắt đầu truyện khác, "
                 + "không lặp hay tóm tắt phần đã kể, không hỏi có muốn nghe tiếp không. ";
+        if (recovering) {
+            instruction += "Phiên bị gián đoạn, hãy tiếp tục tự nhiên chứ không bắt đầu lại. Yêu cầu ban đầu: "
+                    + contextExcerpt(originalRequest, 400) + ". Đoạn gần nhất: " + latestSegment + ". ";
+            recovering = false;
+        }
         if (earlyEnding && missing > 0) {
             instruction += "Truyện vừa kết quá sớm; bổ sung diễn biến hoặc hậu truyện tự nhiên, không nhắc lại lời kết vừa nói. ";
         }
@@ -127,6 +158,30 @@ final class StoryPlayback {
             instruction += "Hoàn thành mạch còn dang dở, giải quyết cao trào và chỉ nói Hết truyện ở cuối.";
         }
         return instruction + ")";
+    }
+
+    synchronized void progress(long now) {
+        if (inFlightTicket != 0) lastProgress = now;
+    }
+
+    synchronized boolean stalled(int ticket, long now) {
+        return active(now) && inFlightTicket == ticket && now - lastProgress >= RESPONSE_STALL_MS;
+    }
+
+    synchronized boolean awaiting(int ticket, long now) {
+        return active(now) && inFlightTicket == ticket;
+    }
+
+    synchronized int recover(long now, String partial) {
+        if (!active(now) || recoveries >= 2 || minimumWords == 0) return 0;
+        if (partial != null && !partial.trim().isEmpty()) latestSegment = contextExcerpt(partial, 1400);
+        // Do not recover a story that never produced a segment.
+        if (latestSegment.isEmpty()) return 0;
+        recoveries++;
+        recovering = true;
+        inFlightTicket = 0;
+        pending = true;
+        return ++generation;
     }
 
     static String contextExcerpt(String text, int budget) {
