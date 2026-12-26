@@ -76,4 +76,24 @@ public class StoryInterruptTest {
         assertTrue(StoryInterrupt.haltPhrase("thôi không nghe nữa"));
         assertFalse(StoryInterrupt.haltPhrase("đừng dừng"));
     }
+    @Test public void localFinalStopAcceptedWhileNarrating() {
+        org.junit.Assert.assertEquals(StoryInterrupt.Directive.HALT, StoryInterrupt.localDirective("dừng lại"));
+        org.junit.Assert.assertEquals(StoryInterrupt.Directive.HALT, StoryInterrupt.localDirective("dừng"));
+        org.junit.Assert.assertEquals(StoryInterrupt.Directive.HALT, StoryInterrupt.localDirective("ngừng"));
+        org.junit.Assert.assertEquals(StoryInterrupt.Directive.HALT, StoryInterrupt.localDirective("Ly Ly ơi, dừng lại đi em"));
+        org.junit.Assert.assertEquals(StoryInterrupt.Directive.HALT, StoryInterrupt.localDirective("đừng kể nữa"));
+        org.junit.Assert.assertEquals(StoryInterrupt.Directive.QUIET, StoryInterrupt.localDirective("im lặng"));
+        org.junit.Assert.assertEquals(StoryInterrupt.Directive.WAKE, StoryInterrupt.localDirective("Ly Ly ơi"));
+    }
+    @Test public void localCommandDoesNotMistakeAQuestionOrFragmentForStop() {
+        for (String text : new String[]{"thôi", "im", "đừng dừng", "dừng lại nghĩa là gì", "Ly Ly kể cho anh nghe", "chim sẻ"}) {
+            org.junit.Assert.assertEquals(text, StoryInterrupt.Directive.NONE, StoryInterrupt.localDirective(text));
+        }
+    }
+    @Test public void localPrimaryCommandNeverTakesALowerRankedHypothesisOrUnknown() {
+        org.junit.Assert.assertEquals("dừng lại", WakeMatch.primaryControlText("{\"text\":\"dừng lại\"}"));
+        org.junit.Assert.assertEquals("", WakeMatch.primaryControlText("{\"text\":\"[unk] dừng lại\"}"));
+        org.junit.Assert.assertEquals("kể tiếp", WakeMatch.primaryControlText("{\"alternatives\":[{\"text\":\"kể tiếp\",\"confidence\":10.0},{\"text\":\"dừng lại\",\"confidence\":9.0}]}"));
+        org.junit.Assert.assertEquals("", WakeMatch.primaryControlText("{\"alternatives\":[{\"text\":\"dừng lại\",\"confidence\":0.1}]}"));
+    }
 }

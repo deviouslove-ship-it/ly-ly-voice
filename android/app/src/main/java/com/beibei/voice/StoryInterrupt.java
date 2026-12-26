@@ -11,7 +11,7 @@ public final class StoryInterrupt {
     private static final String SUFFIX = "(?:\\s+(?:đi|nhé|nè|nào|ạ|em|chị|em ơi|chị ơi|giúp anh|giúp em|giúp chị)){0,2}";
     private static final Pattern STOP = Pattern.compile(PREFIX
             + "(?:tạm dừng|tạm ngừng|dừng(?: lại| kể(?: chuyện)?| nói| ngay)?"
-            + "|ngừng(?: nói| kể(?: chuyện)?| lại)?|thôi(?: không nghe nữa| không kể nữa)?|im(?: lặng| ngay)?)" + SUFFIX);
+            + "|ngừng(?: nói| kể(?: chuyện)?| lại)?|đừng kể(?: chuyện)?(?: nữa| tiếp)?|thôi(?: không nghe nữa| không kể nữa)?|im(?: lặng| ngay)?)" + SUFFIX);
     private static final Pattern QUIET = Pattern.compile(PREFIX
             + "(?:im lặng|giữ trật tự|yên lặng|giữ im lặng|đừng nói nữa|đừng nói tiếp)" + SUFFIX);
     private static final Pattern END = Pattern.compile(PREFIX
@@ -25,6 +25,18 @@ public final class StoryInterrupt {
             + STORY_OBJECT + "|đọc truyện)"
             + "|(?:(?:anh|chị|em|bé|con|mình|tôi) )?(?:muốn|thích) "
             + "(?:nghe (?:(?:em|chị) )?(?:kể )?|(?:em|chị) kể )" + STORY_OBJECT + ")(?: .*)?");
+
+    /** Local command recognition uses only an exact final control, not partial ASR. */
+    enum Directive { NONE, HALT, QUIET, WAKE }
+
+    static Directive localDirective(String text) {
+        String t = normalize(text);
+        if (t.isEmpty()) return Directive.NONE;
+        if (quietPhrase(t)) return Directive.QUIET;
+        if (("dừng".equals(t) || "ngừng".equals(t) || t.contains(" ")) && haltPhrase(t)) return Directive.HALT;
+        if (WakeMatch.accept(t, false, Double.NaN)) return Directive.WAKE;
+        return Directive.NONE;
+    }
 
     private StoryInterrupt() {}
 

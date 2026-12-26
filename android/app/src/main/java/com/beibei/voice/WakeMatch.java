@@ -66,6 +66,28 @@ public final class WakeMatch {
         return accept(text, false, minWordConfidence(json));
     }
 
+    /** Strict primary hypothesis for local commands: no unknown filler, no alternative alone. */
+    static String primaryControlText(String resultJson) {
+        if (resultJson == null || resultJson.isEmpty()) return "";
+        String json = repairDecimalCommas(resultJson);
+        if (json.contains("\"alternatives\"")) {
+            Matcher blocks = FLAT_OBJECT.matcher(stripObjectsWithoutText(json));
+            while (blocks.find()) {
+                String block = blocks.group();
+                Matcher tm = TEXT_FIELD.matcher(block);
+                if (tm.find()) return validControlText(tm.group(1), confidenceIn(block));
+            }
+            return "";
+        }
+        Matcher tm = TEXT_FIELD.matcher(json);
+        return tm.find() ? validControlText(tm.group(1), minWordConfidence(json)) : "";
+    }
+
+    private static String validControlText(String raw, double confidence) {
+        if (raw.contains("[unk]") || raw.contains("<unk>") || probabilityRejects(confidence)) return "";
+        return normalize(raw);
+    }
+
     /** In standby never wake on a request to stay silent or an alternative alone. */
     public static boolean acceptStandbyResult(String json) {
         if (json == null || json.isEmpty()) return false;

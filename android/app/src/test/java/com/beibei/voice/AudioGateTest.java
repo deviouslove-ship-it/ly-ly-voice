@@ -93,4 +93,12 @@ public class AudioGateTest {
         }
         return pcm;
     }
+    @Test public void commandAsrCanHearSofterVoiceWithoutAutomaticEchoBarge() {
+        double gate = AudioGate.noiseGate(100);
+        assertTrue(AudioGate.localCommandLevel(800, gate, true, true) < 1100);
+        assertTrue(AudioGate.bargeCandidateLevel(800, gate, true) >= 1250);
+        assertTrue(AudioGate.localCommandLevel(1600, gate, true, false) > 1600);
+        assertTrue(AudioGate.localCommandLevel(800, gate, false, true) >= 2600);
+        assertTrue(AudioGate.bargeCandidateLevel(800, gate, false) >= 3000);
+    }
 }

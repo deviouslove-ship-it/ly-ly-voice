@@ -82,8 +82,26 @@ public final class AudioGate {
     public static double bargeCandidateLevel(double echoBaseline, double noiseGate,
                                              boolean verifiedQuietRoute) {
         if (!verifiedQuietRoute || echoBaseline > 1700.0) return bargeLevel(echoBaseline);
+        // Lower only on a measured quiet AEC route, not on raw speaker echo.
+        if (echoBaseline <= 1000.0) {
+            return Math.max(noiseGate * 1.2, Math.max(1250.0,
+                    Math.max(echoBaseline * 1.5, echoBaseline + 350.0)));
+        }
         return Math.max(noiseGate * 1.2, Math.max(1800.0,
                 Math.max(echoBaseline * 1.5, echoBaseline + 550.0)));
+    }
+
+    /** Local constrained ASR may listen below automatic barge threshold after calibration.
+     * These frames never go upstream or stop playback without an exact final command. */
+    static double localCommandLevel(double echoBaseline, double noiseGate,
+                                    boolean calibrated, boolean verifiedQuietRoute) {
+        if (!calibrated) return echoCut(noiseGate, echoBaseline);
+        if (verifiedQuietRoute && echoBaseline <= 1700.0) {
+            return Math.max(noiseGate * 1.1, Math.max(350.0,
+                    Math.max(echoBaseline * 1.2, echoBaseline + 150.0)));
+        }
+        return Math.max(noiseGate * 1.2, Math.max(1800.0,
+                Math.max(echoBaseline * 1.5, echoBaseline + 450.0)));
     }
 
     /**
